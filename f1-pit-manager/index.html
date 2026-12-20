@@ -41,6 +41,7 @@
     <label class="opt"><input type="checkbox" id="optAutoSlow" checked> イベント発生時は自動で等倍に戻す</label>
     <div class="row-btns">
       <button id="btnStandings" class="ghost">ランキングを見る</button>
+      <button id="btnHistory" class="ghost">📚 これまでのレース</button>
       <button id="btnReset" class="ghost danger">シーズンをリセット</button>
     </div>
   </div>
@@ -87,12 +88,20 @@
   <div id="podiumUI">
     <div id="resultTable"></div>
     <div class="row-btns">
-      <button id="btnReplay">🎬 ハイライト</button>
+      <button id="btnReplay">🎬 このレースのハイライト</button>
+      <button id="btnPodHistory">📚 これまでのレース</button>
       <button id="btnToStandings">ランキング</button>
       <button id="btnNext" class="big">次のグランプリへ</button>
     </div>
   </div>
 </section>
+
+<!-- ============ これまでのレース ============ -->
+<section id="history" class="screen">
+  <div class="hhead"><button id="btnHistBack">◀ 戻る</button><h2>これまでのレース</h2></div>
+  <div id="historyList"></div>
+</section>
+<div id="raceResultModal" class="modal hidden"><div class="modal-inner"><div class="tabs"><button id="closeRaceResult" class="close">✕ 閉じる</button></div><div id="raceResultBody"></div></div></div>
 
 <!-- ============ シーズン結果発表 ============ -->
 <section id="finale" class="screen">
@@ -101,6 +110,7 @@
   <div id="finaleEnd" class="hidden">
     <div id="finaleMsg"></div>
     <button id="btnFinReel" class="big">🎬 シーズンのハイライト（見どころ10シーン）</button>
+    <button id="btnFinHistory">📚 各レースの結果とハイライト</button>
     <button id="btnFinAgain">▶ 結果発表をもう一度見る</button>
     <button id="btnFinNew" class="danger">🏁 新しいシーズンを始める</button>
   </div>

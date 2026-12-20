@@ -1220,9 +1220,9 @@ function renderReplayBar() {
   $('#btnRpClose').onclick = stopReplay;
 }
 function stopReplay() {
-  if (!R.rp) return; const wasReel = R.rp.reel; R.rp.active = false; R.rp = null;
+  if (!R.rp) return; const wasReel = R.rp.reel ? (R.rp.from === 'history' ? 'history' : 'finale') : false; R.rp.active = false; R.rp = null;
   $('#race').classList.remove('replaying');
-  if (wasReel) { startFinale(); finaleEnd(); return; }   // シーズンのハイライトを見終えたら、結果発表の最後の画面へ戻る
+  if (wasReel) { if (wasReel === 'history') { openHistory(); } else { startFinale(); finaleEnd(); } return; }   // 見終えたら、元の画面（レース記録／結果発表の最後）へ戻る
   showScreen('podium');
   if (window.THREE && R._top) { try { V3.podium($('#podiumCanvas'), R._top, R.c); } catch (e) { podiumAnim(R._top); } }
 }
@@ -1378,7 +1378,7 @@ async function getAllClips() { try { const db = await idb(); return await new Pr
 function clearSeasonClips() { hlMem.length = 0; idb().then(db => db.transaction('clips', 'readwrite').objectStore('clips').clear()).catch(() => {}); }
 function saveSeasonClips() {
   if (!R || !R.is3d || !R.snaps || R.snaps.length < 10) return;
-  const clips = buildHighlights().sort((a, b) => b.score - a.score).slice(0, 3);
+  const clips = buildHighlights();   // そのレースの見どころ（最大10シーン、時系列）をすべて保存
   const outs = R.cars.map((c, i) => c.out ? { i, outAt: c.outAt, crashFrac: c.crashFrac, crashSide: c.crashSide, reason: c.reason, crashDesc: c.crashDesc } : null).filter(Boolean);
   const recs = clips.map((c, k) => ({ key: `${roundIdx}-${k}`, round: roundIdx, circuit: R.c.id, team: setup.team.id, wx: R.wx, score: c.score, type: c.type, title: c.title, lap: c.lap, codes: c.codes, start: c.start, end: c.end, outs, snaps: R.snaps.filter(a => a[0] >= c.start - 0.5 && a[0] <= c.end + 0.5) }));
   recs.forEach(r => { const i = hlMem.findIndex(x => x.key === r.key); if (i >= 0) hlMem[i] = r; else hlMem.push(r); });
@@ -1398,7 +1398,7 @@ async function startSeasonReel() {
   const clips = selectReel(all);
   if (!clips.length || !window.THREE) { $('#finaleMsg').textContent = '保存されたハイライトがありません（3D表示が必要です）'; return; }
   finaleStop();
-  const rp = { clips, i: 0, speed: 1, paused: false, t: 0, active: true, last: performance.now(), reel: true, loading: true };
+  const rp = { clips, i: 0, speed: 1, paused: false, t: 0, active: true, last: performance.now(), reel: true, loading: true, label: 'シーズンのハイライト', from: 'finale' };
   showLoading(`シーズンのハイライト 1/${clips.length} を読み込み中…`);
   setTimeout(() => { loadReelClip(rp, 0); hideLoading(); requestAnimationFrame(replayLoop); }, 80);
 }
@@ -1417,11 +1417,11 @@ function loadReelClip(rp, i) {
   R.snaps = c.snaps; R.events = []; rp.t = c.start; rp.paused = false; rp.loading = false;
   const code = c.codes && c.codes[0]; V3.setMode('tv'); setFocus(code ? 'code:' + code : 'leader');
   renderReplayBar();
-  $('#replayTitle').innerHTML = `<small>シーズンのハイライト ${i + 1}/${rp.clips.length}　第${c.round}戦 ${CIRCUITS.find(x => x.id === c.circuit).name}　L${c.lap}</small><b>${c.title}</b>`;
+  $('#replayTitle').innerHTML = `<small>${rp.label} ${i + 1}/${rp.clips.length}　第${c.round}戦 ${CIRCUITS.find(x => x.id === c.circuit).name}　L${c.lap}</small><b>${c.title}</b>`;
 }
 function setReelClip(i) {
   const rp = R.rp; if (!rp) return; rp.loading = true; rp.paused = true;
-  showLoading(`シーズンのハイライト ${i + 1}/${rp.clips.length} を読み込み中…`);
+  showLoading(`${rp.label} ${i + 1}/${rp.clips.length} を読み込み中…`);
   setTimeout(() => { loadReelClip(rp, i); hideLoading(); }, 60);
 }
 
@@ -1550,6 +1550,48 @@ function finaleFrame(now) {
   if (sec < 5 && FIN.t > 1) { x.fillStyle = 'rgba(255,255,255,.16)'; x.fillRect(0, H - fs(3), W * (t / (T_TITLE + T_RECAP + T_CON + T_DRV + T_ME)), fs(3)); }
   requestAnimationFrame(finaleFrame);
 }
+
+
+// =============================================================
+//  これまでのレース：結果とハイライトをいつでも見返せる
+// =============================================================
+async function loadSavedClips() { const arr = await getAllClips(); arr.forEach(r => { if (!hlMem.some(x => x.key === r.key)) hlMem.push(r); }); }
+function openHistory() {
+  showScreen('history');
+  const rows = CIRCUITS.map((c, i) => {
+    const l = seasonLog[i];
+    if (!l) return `<div class="hrow todo"><div class="hn">第${i + 1}戦</div><div class="hm"><b>${c.name}</b><span>未開催</span></div></div>`;
+    const w = l.results.find(r => r.pos === 1), wd = w && ALL_DRIVERS.find(d => d.code === w.code), team = TEAMS.find(t => t.id === l.team);
+    const mine = l.results.filter(r => team && team.drivers.some(d => d.code === r.code)), best = mine.filter(r => r.pos).sort((a, b) => a.pos - b.pos)[0];
+    const n = hlMem.filter(x => x.round === l.round).length;
+    return `<div class="hrow"><div class="hn">第${l.round}戦</div><div class="hm"><b>${l.name.replace('グランプリ', 'GP')}</b><span>優勝 ${wd ? wd.name : '-'}　／　自チーム ${best ? 'P' + best.pos : 'DNF'}</span></div>
+      <div class="hb"><button data-res="${l.round}">結果</button><button data-hl="${l.round}" class="gold-btn" ${n ? '' : 'disabled'}>🎬 ${n ? n + '場面' : 'なし'}</button></div></div>`;
+  }).join('');
+  $('#historyList').innerHTML = rows;
+  $('#historyList').querySelectorAll('[data-res]').forEach(b => b.onclick = () => showRaceResult(+b.dataset.res));
+  $('#historyList').querySelectorAll('[data-hl]').forEach(b => b.onclick = () => startRaceHighlights(+b.dataset.hl));
+}
+function showRaceResult(round) {
+  const l = seasonLog[round - 1]; if (!l) return;
+  const team = TEAMS.find(t => t.id === l.team);
+  $('#raceResultBody').innerHTML = `<h3>第${l.round}戦 ${l.name} 結果</h3><table><tr><th>POS</th><th>ドライバー</th><th>チーム</th><th>グリッド</th><th class="num">PTS</th></tr>${l.results.map(r => { const d = ALL_DRIVERS.find(x => x.code === r.code); return `<tr class="${team && team.drivers.some(x => x.code === r.code) ? 'me' : ''}"><td>${r.pos || r.out || 'DNF'}</td><td>${d ? d.name : r.code}</td><td><span style="color:${d ? d.team.color : '#888'}">■</span> ${d ? d.team.name : ''}</td><td>${r.grid || '-'}</td><td class="num">${r.pts}</td></tr>`; }).join('')}</table>`;
+  $('#raceResultModal').classList.remove('hidden');
+}
+async function startRaceHighlights(round) {
+  if (!hlMem.some(x => x.round === round)) await loadSavedClips();
+  const clips = hlMem.filter(x => x.round === round).sort((a, b) => a.start - b.start);
+  if (!clips.length || !window.THREE) return;
+  const rp = { clips, i: 0, speed: 1, paused: false, t: 0, active: true, last: performance.now(), reel: true, loading: true, label: `第${round}戦ハイライト`, from: 'history' };
+  showLoading(`第${round}戦ハイライト 1/${clips.length} を読み込み中…`);
+  window._reelKey = null;
+  setTimeout(() => { loadReelClip(rp, 0); hideLoading(); requestAnimationFrame(replayLoop); }, 80);
+}
+$('#btnHistory').onclick = openHistory;
+$('#btnHistBack').onclick = () => { showScreen(roundIdx >= CIRCUITS.length ? 'finale' : 'setup'); if (roundIdx >= CIRCUITS.length) { startFinale(); finaleEnd(); } };
+$('#btnFinHistory').onclick = () => { finaleStop(); openHistory(); };
+$('#btnPodHistory').onclick = openHistory;
+$('#closeRaceResult').onclick = () => $('#raceResultModal').classList.add('hidden');
+loadSavedClips();
 
 function showScreen(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); window.scrollTo(0, 0); }
 
