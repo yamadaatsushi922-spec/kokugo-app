@@ -1,6 +1,6 @@
 // =============================================================
 //  PIT WALL 26 — データ定義
-//  チーム名・ドライバー名は実在の名前を一部だけ変えたものです。
+//  チーム名・ドライバー名は、タグ（頭3文字）をそのままに、それ以外の文字だけを変えた名前です。
 //  数値はこのファイルを書き換えれば自由に調整できます。
 // =============================================================
 
@@ -13,97 +13,100 @@ const COMPOUNDS = {
   W: { name: 'WET',    jp: 'ウェット',   color: '#2f7dff', offset: 0.00, deg: 0.040, life: 40, wetOk: true },
 };
 
-// チーム（実在チーム名を1文字だけ変えた名前）
+// チーム（頭3文字は本物と同じ。それ以降の文字だけ変えた名前）
 // color = 画面表示用の色, body/color2/color3 = マシンのカラーリング（2026年マシン写真を参考）
 // realId = 実データ（DNF率など）のチームID, pitCrew = 静止時間の平均（秒）
 // reliability（1レースあたりのメカトラブル率）は DNF_RATE_2026 から自動算出
 const TEAMS = [
   { id: 'VOL', name: 'McLoren',       realId: 'mclaren',      color: '#ff8000', body: '#ff8000', color2: '#1e1f22', color3: '#ffffff', pitCrew: 2.20, livery: 'split',
     drivers: [
-      { name: 'Lando Morris',      code: 'MOR', num: 1,  aggr: 0.60, tyre: 0.86, cons: 0.85, wet: 0.88, ovt: 0.85, temper: 0.5, quirk: '王者。予選が速く、プレッシャー下で自分を責めがち' },
-      { name: 'Oscar Piastro',     code: 'PIA', num: 81, aggr: 0.55, tyre: 0.90, cons: 0.90, wet: 0.80, ovt: 0.80, temper: 0.2, quirk: '冷静沈着。無線は短く的確' },
+      { name: 'Lanko Norrus', code: 'NOR', num: 1,  aggr: 0.60, tyre: 0.86, cons: 0.85, wet: 0.88, ovt: 0.85, temper: 0.5, quirk: '王者。予選が速く、プレッシャー下で自分を責めがち' },
+      { name: 'Oscor Piastro', code: 'PIA', num: 81, aggr: 0.55, tyre: 0.90, cons: 0.90, wet: 0.80, ovt: 0.80, temper: 0.2, quirk: '冷静沈着。無線は短く的確' },
     ] },
   { id: 'APX', name: 'Red Bell',      realId: 'red_bull',     color: '#3b5bd6', body: '#1b2340', color2: '#e30118', color3: '#ffcc00', pitCrew: 2.10, livery: 'bull',
     drivers: [
-      { name: 'Max Verstoppen',    code: 'VES', num: 3,  aggr: 0.92, tyre: 0.90, cons: 0.96, wet: 0.99, ovt: 0.97, temper: 0.8, quirk: '超攻撃的。雨で別次元、無線で戦略に口を出す' },
-      { name: 'Isack Hadjer',      code: 'HDJ', num: 6,  aggr: 0.70, tyre: 0.76, cons: 0.80, wet: 0.82, ovt: 0.80, temper: 0.6, quirk: '速さと荒さが同居する若手。強気のブレーキング' },
+      { name: 'Max Verstoppen', code: 'VER', num: 3,  aggr: 0.92, tyre: 0.90, cons: 0.96, wet: 0.99, ovt: 0.97, temper: 0.8, quirk: '超攻撃的。雨で別次元、無線で戦略に口を出す' },
+      { name: 'Isock Hadjer', code: 'HAD', num: 6,  aggr: 0.70, tyre: 0.76, cons: 0.80, wet: 0.82, ovt: 0.80, temper: 0.6, quirk: '速さと荒さが同居する若手。強気のブレーキング' },
     ] },
   { id: 'ROS', name: 'Ferreri',       realId: 'ferrari',      color: '#e8002d', body: '#dc0000', color2: '#ffffff', color3: '#111111', pitCrew: 2.25, livery: 'split',
     drivers: [
-      { name: 'Charles Leclair',   code: 'LCL', num: 16, aggr: 0.75, tyre: 0.80, cons: 0.84, wet: 0.88, ovt: 0.86, temper: 0.7, quirk: '一発の速さは随一。戦略に不満を言いがち' },
-      { name: 'Lewis Hamington',   code: 'HMT', num: 44, aggr: 0.60, tyre: 0.92, cons: 0.90, wet: 0.96, ovt: 0.90, temper: 0.5, quirk: '7冠のベテラン。雨とタイヤマネジメントの達人' },
+      { name: 'Charlos Lecleir', code: 'LEC', num: 16, aggr: 0.75, tyre: 0.80, cons: 0.84, wet: 0.88, ovt: 0.86, temper: 0.7, quirk: '一発の速さは随一。戦略に不満を言いがち' },
+      { name: 'Lewas Hamilten', code: 'HAM', num: 44, aggr: 0.60, tyre: 0.92, cons: 0.90, wet: 0.96, ovt: 0.90, temper: 0.5, quirk: '7冠のベテラン。雨とタイヤマネジメントの達人' },
     ] },
   { id: 'ARG', name: 'Mercedas',      realId: 'mercedes',     color: '#00d7b6', body: '#121212', color2: '#c6c6c6', color3: '#00d7b6', pitCrew: 2.30, livery: 'fade',
     drivers: [
-      { name: 'George Rassell',    code: 'RAS', num: 63, aggr: 0.60, tyre: 0.86, cons: 0.92, wet: 0.86, ovt: 0.82, temper: 0.4, quirk: '精密機械。予選で強い' },
-      { name: 'Kimi Antonetti',    code: 'ANT', num: 12, aggr: 0.72, tyre: 0.84, cons: 0.88, wet: 0.86, ovt: 0.88, temper: 0.3, quirk: '2026年王者。速さに安定感が加わった' },
+      { name: 'Georgo Russoll', code: 'RUS', num: 63, aggr: 0.60, tyre: 0.86, cons: 0.92, wet: 0.86, ovt: 0.82, temper: 0.4, quirk: '精密機械。予選で強い' },
+      { name: 'Kimo Antonello', code: 'ANT', num: 12, aggr: 0.72, tyre: 0.84, cons: 0.88, wet: 0.86, ovt: 0.88, temper: 0.3, quirk: '2026年王者。速さに安定感が加わった' },
     ] },
   { id: 'VRD', name: 'Aston Mortin',  realId: 'aston_martin', color: '#229971', body: '#00594f', color2: '#cedc00', color3: '#0a2a26', pitCrew: 2.45, livery: 'stripe',
     drivers: [
-      { name: 'Fernando Alonzo',   code: 'ALZ', num: 14, aggr: 0.70, tyre: 0.92, cons: 0.90, wet: 0.92, ovt: 0.90, temper: 0.7, quirk: '老獪。ディフェンスが異常に上手く、無線で皮肉を言う' },
-      { name: 'Lance Strolle',     code: 'STL', num: 18, aggr: 0.50, tyre: 0.80, cons: 0.76, wet: 0.84, ovt: 0.70, temper: 0.4, quirk: '雨で化けることがある' },
+      { name: 'Fernondo Alonzo', code: 'ALO', num: 14, aggr: 0.70, tyre: 0.92, cons: 0.90, wet: 0.92, ovt: 0.90, temper: 0.7, quirk: '老獪。ディフェンスが異常に上手く、無線で皮肉を言う' },
+      { name: 'Lanca Strolle', code: 'STR', num: 18, aggr: 0.50, tyre: 0.80, cons: 0.76, wet: 0.84, ovt: 0.70, temper: 0.4, quirk: '雨で化けることがある' },
     ] },
   { id: 'HWL', name: 'Willians',      realId: 'williams',     color: '#1868db', body: '#0a2a8f', color2: '#00a3e0', color3: '#ffffff', pitCrew: 2.40, livery: 'fade',
     drivers: [
-      { name: 'Carlos Sainze',     code: 'SAI', num: 55, aggr: 0.60, tyre: 0.86, cons: 0.88, wet: 0.84, ovt: 0.84, temper: 0.5, quirk: '戦略眼があり、自分からピットを提案する' },
-      { name: 'Alex Albin',        code: 'ALN', num: 23, aggr: 0.50, tyre: 0.86, cons: 0.88, wet: 0.80, ovt: 0.78, temper: 0.2, quirk: '安定感抜群のチームプレーヤー' },
+      { name: 'Carlas Sainze', code: 'SAI', num: 55, aggr: 0.60, tyre: 0.86, cons: 0.88, wet: 0.84, ovt: 0.84, temper: 0.5, quirk: '戦略眼があり、自分からピットを提案する' },
+      { name: 'Alez Albin', code: 'ALB', num: 23, aggr: 0.50, tyre: 0.86, cons: 0.88, wet: 0.80, ovt: 0.78, temper: 0.2, quirk: '安定感抜群のチームプレーヤー' },
     ] },
   { id: 'KST', name: 'Racing Bolls',  realId: 'rb',           color: '#6c98ff', body: '#f2f2f2', color2: '#1634cc', color3: '#e30118', pitCrew: 2.35, livery: 'bull',
     drivers: [
-      { name: 'Liam Lowson',       code: 'LOW', num: 30, aggr: 0.85, tyre: 0.72, cons: 0.80, wet: 0.80, ovt: 0.84, temper: 0.8, quirk: 'とにかく引かない。接触が多め' },
-      { name: 'Arvid Lindbled',    code: 'LIN', num: 41, aggr: 0.65, tyre: 0.75, cons: 0.78, wet: 0.78, ovt: 0.78, temper: 0.4, quirk: 'ルーキー。一発は速いが経験不足' },
+      { name: 'Lian Lawsen', code: 'LAW', num: 30, aggr: 0.85, tyre: 0.72, cons: 0.80, wet: 0.80, ovt: 0.84, temper: 0.8, quirk: 'とにかく引かない。接触が多め' },
+      { name: 'Arvod Lindbled', code: 'LIN', num: 41, aggr: 0.65, tyre: 0.75, cons: 0.78, wet: 0.78, ovt: 0.78, temper: 0.4, quirk: 'ルーキー。一発は速いが経験不足' },
     ] },
   { id: 'AZL', name: 'Alpane',        realId: 'alpine',       color: '#ff7cc0', body: '#0a0f1e', color2: '#ff7cc0', color3: '#0078ff', pitCrew: 2.50, livery: 'stripe',
     drivers: [
-      { name: 'Pierre Gaslin',     code: 'GSL', num: 10, aggr: 0.70, tyre: 0.80, cons: 0.84, wet: 0.88, ovt: 0.80, temper: 0.6, quirk: 'ウェットで強いが感情的' },
-      { name: 'Franco Colapinti',  code: 'CLP', num: 43, aggr: 0.75, tyre: 0.72, cons: 0.76, wet: 0.78, ovt: 0.80, temper: 0.5, quirk: '攻めすぎてタイヤを使い切る' },
+      { name: 'Pierro Gaslin', code: 'GAS', num: 10, aggr: 0.70, tyre: 0.80, cons: 0.84, wet: 0.88, ovt: 0.80, temper: 0.6, quirk: 'ウェットで強いが感情的' },
+      { name: 'Francu Colapinti', code: 'COL', num: 43, aggr: 0.75, tyre: 0.72, cons: 0.76, wet: 0.78, ovt: 0.80, temper: 0.5, quirk: '攻めすぎてタイヤを使い切る' },
     ] },
-  { id: 'IRN', name: 'Hoas',          realId: 'haas',         color: '#b6babd', body: '#f4f4f4', color2: '#111111', color3: '#e10600', pitCrew: 2.60, livery: 'split',
+  { id: 'IRN', name: 'Haaz',          realId: 'haas',         color: '#b6babd', body: '#f4f4f4', color2: '#111111', color3: '#e10600', pitCrew: 2.60, livery: 'split',
     drivers: [
-      { name: 'Esteban Ocan',      code: 'OCA', num: 31, aggr: 0.70, tyre: 0.82, cons: 0.84, wet: 0.84, ovt: 0.78, temper: 0.5, quirk: 'ロングランが得意' },
-      { name: 'Oliver Bearmon',    code: 'BRM', num: 87, aggr: 0.70, tyre: 0.78, cons: 0.80, wet: 0.78, ovt: 0.82, temper: 0.4, quirk: 'オーバーテイクで光る若手' },
+      { name: 'Estebon Ocom', code: 'OCO', num: 31, aggr: 0.70, tyre: 0.82, cons: 0.84, wet: 0.84, ovt: 0.78, temper: 0.5, quirk: 'ロングランが得意' },
+      { name: 'Olivor Bearmon', code: 'BEA', num: 87, aggr: 0.70, tyre: 0.78, cons: 0.80, wet: 0.78, ovt: 0.82, temper: 0.4, quirk: 'オーバーテイクで光る若手' },
     ] },
-  { id: 'NDR', name: 'Avdi',          realId: 'audi',         color: '#ff2d55', body: '#b6b9bd', color2: '#16171a', color3: '#f50537', pitCrew: 2.65, livery: 'fade',
+  { id: 'NDR', name: 'Audy',          realId: 'audi',         color: '#ff2d55', body: '#b6b9bd', color2: '#16171a', color3: '#f50537', pitCrew: 2.65, livery: 'fade',
     drivers: [
-      { name: 'Nico Hulkenburg',   code: 'HKB', num: 27, aggr: 0.55, tyre: 0.86, cons: 0.88, wet: 0.84, ovt: 0.76, temper: 0.3, quirk: '経験豊富でミスが少ない' },
-      { name: 'Gabriel Bortoletti',code: 'BRT', num: 5,  aggr: 0.60, tyre: 0.80, cons: 0.82, wet: 0.80, ovt: 0.78, temper: 0.3, quirk: '吸収が早い若手' },
+      { name: 'Nica Hulkenburg', code: 'HUL', num: 27, aggr: 0.55, tyre: 0.86, cons: 0.88, wet: 0.84, ovt: 0.76, temper: 0.3, quirk: '経験豊富でミスが少ない' },
+      { name: 'Gabrial Bortoletu', code: 'BOR', num: 5,  aggr: 0.60, tyre: 0.80, cons: 0.82, wet: 0.80, ovt: 0.78, temper: 0.3, quirk: '吸収が早い若手' },
     ] },
   { id: 'LBS', name: 'Cadillec',      realId: 'cadillac',     color: '#a9adb5', body: '#0d0d0d', color2: '#e6e6e6', color3: '#9a9ea6', pitCrew: 2.80, livery: 'stripe',
     drivers: [
-      { name: 'Sergio Pereira',    code: 'PRZ', num: 11, aggr: 0.55, tyre: 0.92, cons: 0.82, wet: 0.82, ovt: 0.82, temper: 0.4, quirk: 'タイヤを持たせる名人' },
-      { name: 'Valtteri Bottos',   code: 'BTS', num: 77, aggr: 0.45, tyre: 0.84, cons: 0.88, wet: 0.80, ovt: 0.72, temper: 0.2, quirk: '淡々と走る。無線はほぼ無言' },
+      { name: 'Sergia Perex', code: 'PER', num: 11, aggr: 0.55, tyre: 0.92, cons: 0.82, wet: 0.82, ovt: 0.82, temper: 0.4, quirk: 'タイヤを持たせる名人' },
+      { name: 'Valttari Bottos', code: 'BOT', num: 77, aggr: 0.45, tyre: 0.84, cons: 0.88, wet: 0.80, ovt: 0.72, temper: 0.2, quirk: '淡々と走る。無線はほぼ無言' },
     ] },
 ];
 
-// ===== 2026年 実データ（ラウンド1〜20、Jolpica F1 API より自動生成）=====
-// 強さの元になる2026年ドライバーズランキング（第20戦ブラジル終了時点）
-const STRENGTH_POINTS = {"ANT": 390, "VES": 279, "RAS": 262, "HMT": 261, "LCL": 249, "MOR": 246, "PIA": 152, "HDJ": 122, "LOW": 89, "GSL": 42, "LIN": 38, "CLP": 27, "BRM": 23, "BRT": 14, "HKB": 14, "OCA": 7, "ALZ": 7, "SAI": 7, "ALN": 5, "STL": 0, "BTS": 0, "PRZ": 0};
+// ===== 2026年 実データ（第1〜23戦・全戦終了、Jolpica F1 API より自動生成）=====
+// 強さの元になる2026年ドライバーズランキング（最終）
+const STRENGTH_POINTS = {"ANT": 442, "VER": 341, "RUS": 294, "NOR": 284, "HAM": 283, "LEC": 262, "PIA": 200, "HAD": 130, "LAW": 91, "GAS": 54, "LIN": 38, "COL": 35, "BEA": 24, "BOR": 15, "HUL": 14, "SAI": 11, "OCO": 7, "ALO": 7, "ALB": 5, "STR": 0, "BOT": 0, "PER": 0};
 // 2026年の平均グリッド位置（マシンの速さ・ドライバーの一発の速さの算出に使用）
-const AVG_GRID = {"RAS": 4.2, "ANT": 3.9, "LCL": 4.5, "HMT": 4.9, "MOR": 5.1, "VES": 6.25, "BRM": 14.1, "LIN": 11.75, "BRT": 13.35, "GSL": 10.25, "OCA": 14.72, "ALN": 16.2, "LOW": 10.9, "CLP": 13.3, "SAI": 15.55, "PRZ": 19.4, "STL": 20.15, "ALZ": 18.05, "BTS": 19.15, "HDJ": 8.88, "PIA": 6.15, "HKB": 11.5};
+const AVG_GRID = {"RUS": 3.91, "ANT": 3.83, "LEC": 5.0, "HAM": 5.39, "NOR": 5.0, "VER": 5.91, "BEA": 14.3, "LIN": 11.17, "BOR": 13.43, "GAS": 10.26, "OCO": 14.72, "ALB": 16.17, "LAW": 10.65, "COL": 13.13, "SAI": 15.74, "PER": 19.48, "STR": 20.17, "ALO": 18.13, "BOT": 19.3, "HAD": 8.05, "PIA": 6.48, "HUL": 11.7};
 // チーム別のリタイア率（2026年の出走あたり）
-const DNF_RATE_2026 = {"mercedes": 0.1, "ferrari": 0.1, "mclaren": 0.175, "red_bull": 0.15, "haas": 0.184, "rb": 0.081, "audi": 0.15, "alpine": 0.125, "williams": 0.25, "cadillac": 0.4, "aston_martin": 0.5};
-// 2026年の実際の決勝スターティンググリッド（未開催のレースは予選シミュレーション）
+const DNF_RATE_2026 = {"mercedes": 0.087, "ferrari": 0.087, "mclaren": 0.152, "red_bull": 0.13, "haas": 0.152, "rb": 0.13, "audi": 0.152, "alpine": 0.109, "williams": 0.239, "cadillac": 0.391, "aston_martin": 0.5};
+// 2026年の実際の決勝スターティンググリッド（全23戦）
 const REAL_GRIDS = {
-  AUS: ["RAS", "ANT", "HDJ", "LCL", "PIA", "MOR", "HMT", "LOW", "LIN", "BRT", "HKB", "BRM", "OCA", "GSL", "ALN", "CLP", "ALZ", "PRZ", "BTS", "VES", "SAI", "STL"],
-  CHN: ["ANT", "RAS", "HMT", "LCL", "PIA", "MOR", "GSL", "VES", "HDJ", "BRM", "HKB", "CLP", "OCA", "LOW", "LIN", "BRT", "SAI", "ALZ", "BTS", "STL", "PRZ", "ALN"],
-  JPN: ["ANT", "RAS", "PIA", "LCL", "MOR", "HMT", "GSL", "HDJ", "BRT", "LIN", "VES", "OCA", "HKB", "LOW", "CLP", "SAI", "ALN", "BRM", "PRZ", "BTS", "ALZ", "STL"],
-  MIA: ["ANT", "VES", "LCL", "MOR", "RAS", "HMT", "PIA", "CLP", "GSL", "HKB", "LOW", "BRM", "SAI", "OCA", "ALN", "LIN", "ALZ", "STL", "BTS", "PRZ", "BRT", "HDJ"],
-  CAN: ["RAS", "ANT", "MOR", "PIA", "HMT", "VES", "HDJ", "LCL", "LIN", "CLP", "HKB", "LOW", "BRT", "GSL", "SAI", "BRM", "OCA", "ALN", "ALZ", "PRZ", "BTS", "STL"],
-  MON: ["ANT", "VES", "HMT", "LCL", "HDJ", "RAS", "PIA", "MOR", "GSL", "LOW", "ALN", "SAI", "HKB", "CLP", "LIN", "BRT", "OCA", "PRZ", "BRM", "BTS", "ALZ", "STL"],
-  ESP: ["RAS", "HMT", "ANT", "MOR", "VES", "HDJ", "PIA", "LOW", "HKB", "LCL", "LIN", "BRT", "CLP", "GSL", "BRM", "SAI", "OCA", "ALN", "PRZ", "BTS", "STL", "ALZ"],
-  AUT: ["RAS", "LCL", "HMT", "ANT", "VES", "MOR", "PIA", "HDJ", "LOW", "LIN", "GSL", "BRT", "BRM", "HKB", "OCA", "CLP", "SAI", "ALN", "PRZ", "BTS", "ALZ", "STL"],
-  GBR: ["ANT", "LCL", "HMT", "RAS", "HDJ", "MOR", "VES", "PIA", "LIN", "LOW", "BRT", "HKB", "BRM", "SAI", "GSL", "ALN", "OCA", "BTS", "CLP", "PRZ", "ALZ", "STL"],
-  BEL: ["ANT", "VES", "RAS", "LCL", "HMT", "PIA", "LIN", "BRT", "LOW", "GSL", "CLP", "HKB", "MOR", "BRM", "ALN", "OCA", "BTS", "PRZ", "SAI", "STL", "HDJ", "ALZ"],
-  HUN: ["MOR", "LCL", "PIA", "VES", "HMT", "RAS", "ANT", "HDJ", "LIN", "HKB", "LOW", "GSL", "CLP", "BRT", "OCA", "ALZ", "BRM", "SAI", "ALN", "STL", "BTS", "PRZ"],
-  NED: ["MOR", "RAS", "ANT", "PIA", "HMT", "LCL", "VES", "LOW", "BRT", "LIN", "GSL", "HKB", "CLP", "OCA", "ALN", "SAI", "ALZ", "STL", "BRM", "BTS", "PRZ", "HDJ"],
-  ITA: ["GSL", "RAS", "LCL", "HMT", "VES", "PIA", "CLP", "MOR", "LIN", "BRT", "BRM", "HKB", "SAI", "OCA", "BTS", "PRZ", "STL", "ANT", "ALN", "ALZ", "LOW", "HDJ"],
-  MAD: ["MOR", "ANT", "VES", "HMT", "LCL", "RAS", "PIA", "LOW", "CLP", "LIN", "HKB", "BRT", "OCA", "GSL", "ALN", "ALZ", "PRZ", "BTS", "SAI", "STL", "BRM", "HDJ"],
-  AZE: ["RAS", "LCL", "PIA", "HDJ", "MOR", "HMT", "GSL", "VES", "CLP", "BRM", "LOW", "ALN", "OCA", "SAI", "LIN", "ANT", "BRT", "HKB", "BTS", "PRZ", "ALZ", "STL"],
-  BHR: ["VES", "HMT", "ANT", "LCL", "MOR", "PIA", "RAS", "HDJ", "GSL", "BRT", "LOW", "ALZ", "SAI", "STL", "HKB", "BRM", "OCA", "ALN", "BTS", "PRZ", "CLP", "LIN"],
-  SIN: ["VES", "LCL", "HMT", "ANT", "MOR", "PIA", "GSL", "LOW", "LIN", "HKB", "BRM", "OCA", "SAI", "BRT", "CLP", "ALN", "PRZ", "BTS", "RAS", "ALZ", "STL", "HDJ"],
-  USA: ["ANT", "VES", "HDJ", "LCL", "HMT", "RAS", "PIA", "MOR", "LOW", "GSL", "HKB", "ALZ", "BRM", "LIN", "OCA", "SAI", "ALN", "PRZ", "BTS", "CLP", "BRT", "STL"],
-  MEX: ["HMT", "RAS", "LCL", "ANT", "VES", "MOR", "HDJ", "LIN", "GSL", "HKB", "CLP", "PIA", "BRT", "BRM", "SAI", "ALN", "ALZ", "OCA", "STL", "PRZ", "BTS", "LOW"],
-  BRA: ["MOR", "ANT", "LOW", "HKB", "HDJ", "BRM", "RAS", "ALZ", "ALN", "PIA", "OCA", "SAI", "CLP", "LCL", "GSL", "STL", "BTS", "LIN", "BRT", "HMT", "VES", "PRZ"],
+  AUS: ["RUS", "ANT", "HAD", "LEC", "PIA", "NOR", "HAM", "LAW", "LIN", "BOR", "HUL", "BEA", "OCO", "GAS", "ALB", "COL", "ALO", "PER", "BOT", "VER", "SAI", "STR"],
+  CHN: ["ANT", "RUS", "HAM", "LEC", "PIA", "NOR", "GAS", "VER", "HAD", "BEA", "HUL", "COL", "OCO", "LAW", "LIN", "BOR", "SAI", "ALO", "BOT", "STR", "PER", "ALB"],
+  JPN: ["ANT", "RUS", "PIA", "LEC", "NOR", "HAM", "GAS", "HAD", "BOR", "LIN", "VER", "OCO", "HUL", "LAW", "COL", "SAI", "ALB", "BEA", "PER", "BOT", "ALO", "STR"],
+  MIA: ["ANT", "VER", "LEC", "NOR", "RUS", "HAM", "PIA", "COL", "GAS", "HUL", "LAW", "BEA", "SAI", "OCO", "ALB", "LIN", "ALO", "STR", "BOT", "PER", "BOR", "HAD"],
+  CAN: ["RUS", "ANT", "NOR", "PIA", "HAM", "VER", "HAD", "LEC", "LIN", "COL", "HUL", "LAW", "BOR", "GAS", "SAI", "BEA", "OCO", "ALB", "ALO", "PER", "BOT", "STR"],
+  MON: ["ANT", "VER", "HAM", "LEC", "HAD", "RUS", "PIA", "NOR", "GAS", "LAW", "ALB", "SAI", "HUL", "COL", "LIN", "BOR", "OCO", "PER", "BEA", "BOT", "ALO", "STR"],
+  ESP: ["RUS", "HAM", "ANT", "NOR", "VER", "HAD", "PIA", "LAW", "HUL", "LEC", "LIN", "BOR", "COL", "GAS", "BEA", "SAI", "OCO", "ALB", "PER", "BOT", "STR", "ALO"],
+  AUT: ["RUS", "LEC", "HAM", "ANT", "VER", "NOR", "PIA", "HAD", "LAW", "LIN", "GAS", "BOR", "BEA", "HUL", "OCO", "COL", "SAI", "ALB", "PER", "BOT", "ALO", "STR"],
+  GBR: ["ANT", "LEC", "HAM", "RUS", "HAD", "NOR", "VER", "PIA", "LIN", "LAW", "BOR", "HUL", "BEA", "SAI", "GAS", "ALB", "OCO", "BOT", "COL", "PER", "ALO", "STR"],
+  BEL: ["ANT", "VER", "RUS", "LEC", "HAM", "PIA", "LIN", "BOR", "LAW", "GAS", "COL", "HUL", "NOR", "BEA", "ALB", "OCO", "BOT", "PER", "SAI", "STR", "HAD", "ALO"],
+  HUN: ["NOR", "LEC", "PIA", "VER", "HAM", "RUS", "ANT", "HAD", "LIN", "HUL", "LAW", "GAS", "COL", "BOR", "OCO", "ALO", "BEA", "SAI", "ALB", "STR", "BOT", "PER"],
+  NED: ["NOR", "RUS", "ANT", "PIA", "HAM", "LEC", "VER", "LAW", "BOR", "LIN", "GAS", "HUL", "COL", "OCO", "ALB", "SAI", "ALO", "STR", "BEA", "BOT", "PER", "HAD"],
+  ITA: ["GAS", "RUS", "LEC", "HAM", "VER", "PIA", "COL", "NOR", "LIN", "BOR", "BEA", "HUL", "SAI", "OCO", "BOT", "PER", "STR", "ANT", "ALB", "ALO", "LAW", "HAD"],
+  MAD: ["NOR", "ANT", "VER", "HAM", "LEC", "RUS", "PIA", "LAW", "COL", "LIN", "HUL", "BOR", "OCO", "GAS", "ALB", "ALO", "PER", "BOT", "SAI", "STR", "BEA", "HAD"],
+  AZE: ["RUS", "LEC", "PIA", "HAD", "NOR", "HAM", "GAS", "VER", "COL", "BEA", "LAW", "ALB", "OCO", "SAI", "LIN", "ANT", "BOR", "HUL", "BOT", "PER", "ALO", "STR"],
+  BHR: ["VER", "HAM", "ANT", "LEC", "NOR", "PIA", "RUS", "HAD", "GAS", "BOR", "LAW", "ALO", "SAI", "STR", "HUL", "BEA", "OCO", "ALB", "BOT", "PER", "COL", "LIN"],
+  SIN: ["VER", "LEC", "HAM", "ANT", "NOR", "PIA", "GAS", "LAW", "LIN", "HUL", "BEA", "OCO", "SAI", "BOR", "COL", "ALB", "PER", "BOT", "RUS", "ALO", "STR", "HAD"],
+  USA: ["ANT", "VER", "HAD", "LEC", "HAM", "RUS", "PIA", "NOR", "LAW", "GAS", "HUL", "ALO", "BEA", "LIN", "OCO", "SAI", "ALB", "PER", "BOT", "COL", "BOR", "STR"],
+  MEX: ["HAM", "RUS", "LEC", "ANT", "VER", "NOR", "HAD", "LIN", "GAS", "HUL", "COL", "PIA", "BOR", "BEA", "SAI", "ALB", "ALO", "OCO", "STR", "PER", "BOT", "LAW"],
+  BRA: ["NOR", "ANT", "LAW", "HUL", "HAD", "BEA", "RUS", "ALO", "ALB", "PIA", "OCO", "SAI", "COL", "LEC", "GAS", "STR", "BOT", "LIN", "BOR", "HAM", "VER", "PER"],
+  LVG: ["VER", "RUS", "NOR", "HAD", "LIN", "ANT", "LAW", "GAS", "COL", "LEC", "HAM", "HUL", "BOR", "ALB", "OCO", "PER", "PIA", "ALO", "BOT", "SAI", "STR", "BEA"],
+  QAT: ["RUS", "ANT", "NOR", "PIA", "HAD", "VER", "LEC", "LIN", "HAM", "LAW", "BEA", "GAS", "BOR", "COL", "HUL", "SAI", "ALB", "OCO", "ALO", "STR", "BOT", "PER"],
+  ABU: ["HAD", "ANT", "RUS", "VER", "PIA", "HAM", "NOR", "LEC", "LIN", "LAW", "GAS", "HUL", "COL", "BEA", "SAI", "BOR", "ALB", "OCO", "ALO", "STR", "BOT", "PER"],
 };
 
 const W = (year, ...rain) => ({ year, rain: rain.map(r => ({ s: r[0], e: r[1], i: r[2] })) });

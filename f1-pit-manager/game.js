@@ -9,6 +9,7 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 const fmtT = t => { if (!isFinite(t)) return '-'; const m = Math.floor(t / 60); const s = (t - m * 60).toFixed(3).padStart(6, '0'); return `${m}:${s}`; };
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
+const PIT_F = 0.052; // ピットレーンの入口〜出口の長さ（ゴールラインの前後、周回に対する割合）
 const SPEEDS = [1, 2, 5, 10, 25, 50, 100, 250, 500];
 
 // ---------- 保存 ----------
@@ -17,7 +18,7 @@ const store = {
   set(k, v) { try { localStorage.setItem('pw26_' + k, JSON.stringify(v)); } catch (e) {} },
 };
 const zeroPoints = () => Object.fromEntries(Object.keys(STRENGTH_POINTS).map(k => [k, 0]));
-let champ = store.get('champ26', null) || zeroPoints();
+let champ = store.get('champ26b', null) || zeroPoints();
 let roundIdx = store.get('round', 0);
 
 const ALL_DRIVERS = [];
@@ -122,10 +123,38 @@ function makeProfile(track, L) {
     }
   }
   const at = (arr, frac) => { const f = (((frac % 1) + 1) % 1) * K, i = Math.floor(f), u = f - i; return arr[i] * (1 - u) + arr[(i + 1) % K] * u; };
+  // クラッシュしやすい場所の重み：ブレーキングゾーン・コーナー・低速区間（直線は低い）
+  const inBrake = new Uint8Array(K);
+  for (const e of ev) for (let j = 0; j < Math.round(170 / ds); j++) inBrake[(e.i + j) % K] = 1;
+  const cum = new Float32Array(K + 1);
+  for (let i = 0; i < K; i++) cum[i + 1] = cum[i] + 0.35 + 3.2 * Math.abs(g[i]) + (inBrake[i] ? 2.4 : 0) + (v[i] < 0.5 * VMAX ? 0.8 : 0);
+  // ストレート（アクティブエアロのストレートモード区間）と検出ポイント（オーバーテイクモード判定）
+  const zones = [];
+  {
+    let vmx = 0; for (let i = 0; i < K; i++) vmx = Math.max(vmx, v[i]);
+    const straight = i => Math.abs(g[i]) < 0.14 && v[i] > 0.6 * vmx;
+    let st0 = -1; for (let i = 0; i < K; i++) if (!straight(i)) { st0 = i; break; }
+    const runs = [];
+    if (st0 >= 0) { let run = null; for (let n = 1; n <= K; n++) { const idx = (st0 + n) % K; if (straight(idx)) { if (!run) run = { s: idx, e: idx }; run.e = idx; } else if (run) { run.len = (((run.e - run.s + K) % K) + 1) * ds; runs.push(run); run = null; } } }
+    runs.sort((a, b) => b.len - a.len);
+    const pick = runs.filter(r => r.len >= 300).slice(0, 3); if (!pick.length && runs.length) pick.push(runs[0]);
+    pick.sort((a, b) => a.s - b.s);
+    pick.forEach((r, n) => {
+      const a0 = (r.s + Math.round(25 / ds)) % K, a1 = (r.e - Math.round(70 / ds) + K) % K, det = (a0 - Math.round(160 / ds) + K) % K;
+      zones.push({ n, a0, a1, det, len: r.len });
+    });
+  }
+  const inRange = (i, a, b) => a <= b ? (i >= a && i <= b) : (i >= a || i <= b);
+  const crossed = (idx, f0, f1) => { const i0 = Math.floor((((f0 % 1) + 1) % 1) * K), i1 = Math.floor((((f1 % 1) + 1) % 1) * K); if (i0 === i1) return false; const d = (i1 - i0 + K) % K; return ((idx - i0 + K) % K) > 0 && ((idx - i0 + K) % K) <= d; };
   return {
     T0, v, ds,
     vAt(frac) { const f = (((frac % 1) + 1) % 1) * K, i = Math.floor(f), u = f - i; return v[i] * (1 - u) + v[(i + 1) % K] * u; },
-    gAt: frac => at(g, frac), prefAt: frac => at(pref, frac),
+    gAt: frac => at(g, frac), prefAt: frac => at(pref, frac), K, zones, nEv: ev.length,
+    pickCrashFrac() { const r = Math.random() * cum[K]; let lo = 0, hi = K; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] < r) lo = m; else hi = m; } return lo / K; },
+    inBrakeAt: frac => inBrake[Math.floor((((frac % 1) + 1) % 1) * K)] === 1,
+    zoneAt(frac) { const i = Math.floor((((frac % 1) + 1) % 1) * K); for (const z of zones) if (inRange(i, z.a0, z.a1)) return z.n; return -1; },
+    detCross(f0, f1) { for (const z of zones) if (crossed(z.det, f0, f1)) return z.n; return -1; },
+    brakeCross(f0, f1) { for (const e of ev) if (crossed(e.i, f0, f1)) return e; return null; },
     nextBrake(frac, maxD) { // 前方 maxD(m) 以内の最初のブレーキングゾーン
       const idx = (((frac % 1) + 1) % 1) * K; let best = null;
       for (const e of ev) { const d = ((e.i - idx + K) % K) * ds; if (d > 0 && d <= maxD && (!best || d < best.d)) best = { d, side: e.side, id: e.id, vmin: e.vmin }; }
@@ -209,6 +238,14 @@ function renderSetup() {
   renderCircuitInfo();
   renderTeams();
 }
+// スタート時の天候だけを分かりやすく表示（その後の天候変化は伏せておく）
+function startWeather(wx) {
+  const r = wx.rain.find(r => r.s <= 0.02);
+  if (!r) return { icon: '☀️', label: '晴れ', road: 'ドライ', tip: 'スリックタイヤ（ソフト／ミディアム／ハード）', cls: 'dry' };
+  if (r.i < 0.35) return { icon: '🌦️', label: '小雨', road: 'ダンプ〜ウェット', tip: 'インターミディエイト推奨', cls: 'damp' };
+  if (r.i < 0.7) return { icon: '🌧️', label: '雨', road: 'ウェット', tip: 'インター／ウェット', cls: 'wet' };
+  return { icon: '⛈️', label: '豪雨', road: 'ヘビーウェット', tip: 'ウェットタイヤ推奨', cls: 'wet' };
+}
 function forecastText(wx) {
   if (!wx.rain.length) return '☀️ ドライ予報';
   if (wx.rain.some(r => r.s <= 0.02)) return '🌧️ スタート時から雨';
@@ -218,8 +255,11 @@ function renderCircuitInfo() {
   const c = setup.circuit;
   $('#circuitInfo').innerHTML = `<b>${c.track}</b>　${c.laps}周 / 1周 ${c.len.toFixed(3)} km / 総距離 ${(c.laps * c.len).toFixed(3)} km<br>
     持ち込み: <b>${c.comp}</b>（H/M/S）　ピットロス 約${c.pitLoss}秒　タイヤ攻撃性 ${'●'.repeat(Math.round(c.deg * 3))}　抜きにくさ ${'●'.repeat(Math.round(c.ovt * 5))}<br>
-    天候: 過去の本番（${c.weather.map(w => w.year).join(', ')}）からランダム → <b>${forecastText(setup.weather)}</b><br>
+    天候: 過去の本番の天候からランダムに選ばれます<br>
     グリッド: <b>${REAL_GRIDS[c.id] ? '2026年の実際の決勝スターティンググリッド' : '未開催のため予選シミュレーション'}</b>`;
+  const sw = startWeather(setup.weather);
+  $('#wxCard').className = 'wxcard ' + sw.cls;
+  $('#wxCard').innerHTML = `<div class="ico">${sw.icon}</div><div><small>スタート時の天候</small><b>${sw.label}</b><span>路面：${sw.road}　／　${sw.tip}</span></div>`;
   const cv = $('#previewCanvas'); const ctx = cv.getContext('2d');
   c._track = c._track || buildTrack(c.shape);
   drawTrack(ctx, cv.width, cv.height, c, c._track);
@@ -277,6 +317,7 @@ function startRace() {
         curLT: 0, cooldown: 0, gapAhead: 99, stuck: 0, mismatchLaps: 0,
         pitAt: Math.round(rnd(62, 78)), radioCD: 0, damage: 0, posPrev: i + 1, penalty: 0,
         lat: (i % 2 ? 1 : -1) * Math.min(3.2, Wd * 0.6), latV: 0, bat: null, def: null, tow: 0, dirty: 0, gapM: 999, nbA: null, yieldUntil: 0,
+        aero: 0, armed: false, inZone: false, lock: null, flat: 0, plan: null, outAt: 0, crashDesc: '', crashSide: 1,
       };
     }),
   };
@@ -290,6 +331,7 @@ function startRace() {
   resizeCanvas(); if (R.is3d) V3.resize();
   addLog(`<b>${c.name}</b> スタート！ 天候データ: ${R.wx.year}年`);
   // グリッド → 5連ライト → ライツアウト。レース開始時の倍速は常に1倍（その後は自由に変更可）
+  R.events = []; R.snaps = []; R._lastSnap = -9;
   R.phase = 'grid'; R.gridT = 0; R.holdT = rnd(0.5, 2.6);
   addLog('🚦 グリッドに整列。まもなくスタート');
   buildLights();
@@ -336,7 +378,7 @@ function lapTime(car) {
   let lt = c.baseLap;
   lt += (1 - car.team.pace) * 4.2 * s;
   lt += (1 - d.skill) * 3.0 * s;
-  lt += car.damage * s;
+  lt += car.damage * s + (car.flat || 0) * s;
   const equivLaps = car.wear * comp.life / 100;
   if (isDry(car.tyre)) {
     lt += comp.offset * s + comp.deg * equivLaps * s * c.deg;
@@ -380,7 +422,8 @@ function effectiveSpeed() { return R.phase === 'grid' || performance.now() < R.s
 const LIGHT_T0 = 3.0; // グリッドを見せる秒数
 function buildLights() {
   const box = $('#startLights');
-  box.innerHTML = '<div class="lamps">' + '<i></i>'.repeat(5) + '</div><div class="msg">LIGHTS OUT まで</div><button id="skipStart">スキップ ▶▶</button>';
+  const sw = startWeather(R.wx);
+  box.innerHTML = '<div class="lamps">' + '<i></i>'.repeat(5) + '</div><div class="msg">LIGHTS OUT まで</div><div class="wxline">' + sw.icon + ' スタート時の天候：<b>' + sw.label + '</b>（路面 ' + sw.road + '）</div><button id="skipStart">スキップ ▶▶</button>';
   box.style.display = 'flex';
   $('#skipStart').onclick = () => { R.gridT = Math.max(R.gridT, LIGHT_T0 + 5 + R.holdT - 0.01); };
 }
@@ -396,6 +439,7 @@ function updateLights(dt) {
     R.phase = 'race'; $('#startLights').style.display = 'none';
     event('LIGHTS OUT — GO GO GO!', '#e10600'); addLog('🟢 <b>ライツアウト！</b> レーススタート');
     R.cars.forEach(c => c.startV = 0);
+    rec('start', 'ライツアウト：スタート', R.cars.slice(0, 3).map(c => c.d.code), 6);
   }
 }
 function loop(now) {
@@ -415,6 +459,9 @@ function loop(now) {
 }
 
 // そのマシンの現在地での速度（m/s）：コーナーで遅く、ストレートで速い
+// ハイライト用イベント記録（リプレイ集で使う）
+function rec(type, title, codes, score, frac) { if (R && R.events) R.events.push({ t: R.time, type, title, codes: codes || [], score, lap: R.leaderLap, frac }); }
+
 function spAt(car) { return R.prof.vAt(car.dist / R.L) * R.prof.T0 / car.curLT; }
 
 function running() { return R.cars.filter(c => !c.out && !c.finished); }
@@ -458,14 +505,12 @@ function tick(dt) {
   const runs = ordAll.filter(c => c.pitTimer <= 0);
   runs.forEach((car, i) => {
     car.tow = 0; car.dirty = 0; car.nbA = null; car.gapM = 999;
-    if (i === 0) { car.gapAhead = 99; car.ovMode = false; return; }
+    if (i === 0) { car.gapAhead = 99; return; }
     const a = runs[i - 1], v = Math.max(5, spAt(car));
     const gapM = a.dist - car.dist;
-    if (gapM > R.L * 0.5) { car.gapAhead = 99; car.ovMode = false; return; }
+    if (gapM > R.L * 0.5) { car.gapAhead = 99; return; }
     car.nbA = a; car.gapM = gapM;
     const gT = gapM / v; car.gapAhead = gT;
-    // 2026 オーバーテイクモード：前車と1秒以内で追加デプロイ（ドライバーが自動使用）
-    car.ovMode = !R.sc && gT < 1.0 && car.energy > 15 && car.lap >= 1;
     const inWake = Math.abs(a.lat - car.lat) < 2.6; // 前車の真後ろ（風よけの中）にいるか
     if (inWake && !R.sc) {
       const vr = Math.min(1, v / 85);
@@ -490,7 +535,18 @@ function tick(dt) {
       const gT = (ordAll[i - 1].dist - car.dist) / sp;
       if (ordAll[i - 1].pitTimer <= 0 && gT > 1.0 && gT < R.c.baseLap * 0.8) sp *= 1.35;
     }
-    sp *= 1 + car.tow - car.dirty + (car.ovMode ? 0.012 : 0);
+    // 2026年規定：アクティブエアロ（ストレートモード）とオーバーテイクモード
+    const prevFrac = car.dist / R.L, zi = R.prof.zoneAt(prevFrac);
+    car.inZone = zi >= 0;
+    const strOK = !scOn && !R.yellow && R.wet < 0.25 && car.lap >= 1;
+    const straightMode = car.inZone && strOK;                      // 前後ウイングのフラップが開いて空気抵抗が減る
+    car.aero += ((straightMode ? 1 : 0) - car.aero) * Math.min(1, dt * 6);
+    car.ovMode = car.armed && car.inZone && strOK && car.energy > 0; // 検出ポイントで1秒以内なら作動：追加の電力デプロイ
+    if (straightMode) sp *= 1.022;
+    if (car.ovMode) sp *= 1.04;
+    sp *= 1 + car.tow - car.dirty;
+    if (car.lock && R.time < car.lock.until) sp *= car.lock.wide ? 0.9 : 0.95;   // ロックアップ（タイヤ煙・減速）
+    else if (car.lock) car.lock = null;
     if (car.def && R.time < car.def.until) sp *= 0.992;      // ディフェンスラインは遠回りでロスがある
     if (R.time < car.yieldUntil) sp *= 0.985;                 // 仕掛けられて譲る
     if (car.bat) {
@@ -505,8 +561,34 @@ function tick(dt) {
     }
     if (car.lap === 0) { car.startV = (car.startV || 0) + 10 * dt; sp = Math.min(sp, car.startV); } // 停止状態からの発進加速
     car.dist += sp * dt;
+    const nowFrac = car.dist / R.L;
+    // ピットレーン入口の通過：AIはここでピットの判断をし、ボックス指示が出ていればピットイン
+    {
+      const E = (car.lap + 1) * R.L - PIT_F * R.L, prevD = prevFrac * R.L;
+      if (prevD < E && car.dist >= E && !car.finished) {
+        if (!car.player && !car.box) aiStrategy(car);
+        if (car.lap >= R.c.laps - 1 || R.checkered) car.box = null;
+        if (car.box) { pitEnter(car); continue; }
+      }
+    }
+    // 検出ポイントの通過：前の車と1秒以内ならオーバーテイクモードが使える
+    const dz = R.prof.detCross(prevFrac, nowFrac);
+    if (dz >= 0 && car.lap >= 1) {
+      car.armed = !scOn && !R.yellow && car.gapAhead < 1.0 && car.energy > 20;
+      if (car.armed && car.player) addLog(`🔵 <b>${car.d.code}</b> 検出ポイントで前車まで${car.gapAhead.toFixed(2)}秒 → オーバーテイクモード使用可`);
+    }
+    if (car.armed && !car.inZone && car._wasZone) car.armed = false;
+    car._wasZone = car.inZone;
+    // ブレーキングポイント通過：ロックアップ判定（ブレーキングのタイミングで決まる）
+    const bk = R.prof.brakeCross(prevFrac, nowFrac);
+    if (bk && car.lap >= 1 && !scOn) {
+      let extra = (car.bat ? 2.2 : 1) * (car.def && R.time < car.def.until ? 1.6 : 1) * (car.gapM < 25 ? 1.5 : 1);
+      if (Math.random() < lockupChance(car, extra)) doLockup(car, bk);
+    }
+    // クラッシュ・トラブルは、コース上のランダムな場所（ブレーキング・コーナー中心）で起きる
+    if (car.plan && car.dist >= car.plan.dist) { car.dist = car.plan.dist; const k = car.plan.kind; car.plan = null; retire(car, k); continue; }
     // エネルギー（自動デプロイ＆回生）
-    if (car.ovMode) car.energy = Math.max(0, car.energy - dt * 1.6);
+    if (car.ovMode) car.energy = Math.max(0, car.energy - dt * 3.0);
     else car.energy = Math.min(100, car.energy + dt * (car.mode === 'save' ? 0.9 : car.mode === 'push' ? 0.25 : 0.55));
     if (car.dist >= (car.lap + 1) * R.L) onLap(car);
   }
@@ -566,6 +648,7 @@ function tick(dt) {
   }
 
   if (R.yellow > 0) R.yellow -= dt;
+  if (R.time - R._lastSnap >= 0.4) snapshot();
   if (running().length === 0 && !R.finished) finishRace();
 }
 
@@ -586,10 +669,13 @@ function resolveBraking(b, a, gapM) {
   const covered = sep < 2.0; // 前の車がインサイドを閉めていて、並ぶ隙間が無い
   if (covered) {
     if (Math.random() < 0.008 + b.d.aggr * 0.014 + R.wet * 0.03) collision(a, b); // 突っ込みすぎ
+    else if (Math.random() < 0.08 + R.wet * 0.15) { doLockup(b, { side: bt.side }, true); return; } // 閉められて慌ててブレーキ→ロックアップ
     bt.mode = 'abort'; bt.tEnd2 = R.time + 1.5; bt.tEnd = R.time + 3;
     if (b.player) radio(b, 'ラインを閉められた、抜けない');
     return;
   }
+  // ディフェンスする側も、インサイドを閉めて遅らせたブレーキングでロックアップすることがある
+  if (a.def && R.time < a.def.until && Math.random() < 0.03 + R.wet * 0.08) { doLockup(a, { side: bt.side }, false); bt.mode = 'pass'; bt.tPass = R.time; bt.T = 4; bt.rate = Math.min(8, (gapM + 7) / bt.T); bt.tEnd = R.time + 12; a.yieldUntil = R.time + bt.T; return; }
   // ブレーキングで「どれだけ詰められるか」と「守りの強さ」で勝負
   const capacity = 5 + (b.d.ovt - 0.5) * 20 + b.d.aggr * 6 + (b.ovMode ? 3 : 0) + b.tow * 60; // m
   const defend = (a.d.ovt - 0.5) * 8 + (a.d.cons - 0.8) * 10;
@@ -598,11 +684,15 @@ function resolveBraking(b, a, gapM) {
   if (Math.random() < p) {
     bt.mode = 'pass'; bt.tPass = R.time; bt.T = 4; bt.rate = Math.min(8, (gapM + 7) / bt.T); bt.tEnd = R.time + 12;
     a.yieldUntil = R.time + bt.T;
+    // ブレーキングを遅らせるほどロックアップのリスクが上がる。コース外側へ膨らむと抜けない
+    const lk = clamp(0.04 + gapM * 0.003 + (b.d.aggr - 0.5) * 0.2 + R.wet * 0.3 - (b.d.cons - 0.8) * 0.3, 0.02, 0.5);
+    if (Math.random() < lk) { doLockup(b, { side: bt.side }); if (b.bat && b.bat.mode === 'abort') return; }
   } else { bt.mode = 'abort'; bt.tEnd2 = R.time + 1.5; bt.tEnd = R.time + 3; }
 }
 function finishPass(b, a) {
   b.bat = null; b.cooldown = b.curLT * 0.15; a.cooldown = Math.max(a.cooldown, a.curLT * 0.12); a.def = null; b.stuck = 0;
   R.passes = (R.passes || 0) + 1;
+  { const pos = order().indexOf(b) + 1; rec('pass', `${b.d.code} が ${a.d.code} をオーバーテイク（P${pos}）`, [b.d.code, a.d.code], pos <= 3 ? 8 : pos <= 10 ? 5 : 2); }
   if (a.player || b.player) addLog(`✅ <b>${b.d.code}</b> が <b>${a.d.code}</b> をオーバーテイク`);
   if (b.player) radio(b, pick(RADIO.pass));
   if (a.player && Math.random() < 0.6) radio(a, pick(RADIO.passed));
@@ -610,7 +700,8 @@ function finishPass(b, a) {
 
 function onLap(car) {
   car.lap++;
-  const over = (car.dist - car.lap * R.L) / spAt(car); // ティック内の超過分を補間
+  const over = car._pitCross ? 0 : (car.dist - car.lap * R.L) / spAt(car); // ティック内の超過分を補間
+  car._pitCross = false;
   const tNow = R.time - Math.max(0, over);
   const lt = tNow - car.lapStart; car.lapStart = tNow;
   if (car.lap > 1) { car.lastLap = lt; if (lt < car.bestLap) car.bestLap = lt; }
@@ -620,8 +711,10 @@ function onLap(car) {
 
   // ゴール判定
   if (R.checkered || (car.lap >= c.laps)) {
-    if (!R.checkered) { R.checkered = true; R.leaderLap = c.laps; addLog(`🏁 <b>${car.d.name}</b> がチェッカー！`); event('チェッカーフラッグ', '#fff'); }
-    car.finished = true; car.finishTime = tNow; car.finishRank = R.finishOrder.length; R.finishOrder.push(car);
+    if (!R.checkered) { R.checkered = true; R.leaderLap = c.laps; addLog(`🏁 <b>${car.d.name}</b> がチェッカー！`); event('チェッカーフラッグ', '#fff'); rec('finish', `${car.d.code} がトップでチェッカー（優勝）`, [car.d.code], 12); }
+    car.finished = true; car.finishTime = tNow; R.finishOrder.push(car);
+    // 同じティック内に複数台がゴールしても、補間した正確なゴール時刻の順に順位をつける
+    R.finishOrder.sort((a, b) => a.finishTime - b.finishTime); R.finishOrder.forEach((c, i) => c.finishRank = i);
     return;
   }
   // リーダー周回
@@ -639,14 +732,13 @@ function onLap(car) {
   if (mm >= 2) pCrash *= 3 * mm;
   if (car.wear > 92) pCrash *= 3;
   if (R.sc) pCrash *= 0.1;
-  if (car.lap > 0 && Math.random() < pRel) { retire(car, 'failure'); return; }
-  if (car.lap > 0 && Math.random() < pCrash) { retire(car, 'crash'); return; }
+  // 当たりが出たら、この周の「どこか」で起きる（スタート/ゴールライン付近に集中しない）
+  if (car.lap > 0 && !car.plan && Math.random() < pRel) car.plan = { kind: 'failure', dist: car.lap * R.L + rnd(0.05, 0.95) * R.L };
+  if (car.lap > 0 && !car.plan && Math.random() < pCrash) car.plan = { kind: 'crash', dist: car.lap * R.L + R.prof.pickCrashFrac() * R.L };
+  if (car.plan && car.lap >= c.laps - 1 && car.plan.dist > c.laps * R.L) car.plan = null;
 
-  // 戦略
-  if (!car.player) aiStrategy(car);
-  else playerChecks(car);
-
-  if (car.box) { pitEnter(car); return; }
+  // 戦略（AIのピット判断はピットレーン入口で行う）
+  if (car.player) playerChecks(car);
   car.curLT = lapTime(car);
 }
 
@@ -691,9 +783,10 @@ function pitEnter(car) {
   const c = R.c;
   const stationary = car.team.pitCrew + Math.abs(gauss()) * 0.35 + (Math.random() < 0.045 ? rnd(2, 9) : 0) + (car.damage ? 6 : 0);
   const loss = c.pitLoss * (R.sc ? (R.sc.type === 'SC' ? 0.55 : 0.62) : 1);
-  car.pitStationary = stationary; car.pitTotal = loss + stationary; car.pitTimer = car.pitTotal;
-  car.newTyre = car.box; car.box = null; car.stops++; car.bat = null; car.def = null; car.lat = 0;
-  car.dist = car.lap * R.L; // ピットはコントロールライン上で処理
+  const lane = c.baseLap * 2 * PIT_F; // ピットレーン入口〜出口を走る時間（ロスはこれを除いた値）
+  car.pitStationary = stationary; car.pitTotal = loss + stationary + lane; car.pitTimer = car.pitTotal;
+  car.newTyre = car.box; car.box = null; car.stops++; car.bat = null; car.def = null; car.lat = 0; car.plan = null; car.armed = false;
+  car.dist = (car.lap + 1) * R.L - PIT_F * R.L; // ピットレーン入口
   if (car.player) {
     addLog(`🔧 <b>${car.d.code}</b> ピットイン → ${COMPOUNDS[car.newTyre].jp}`);
     event(`${car.d.code} BOX BOX`, car.team.color, true);
@@ -701,8 +794,9 @@ function pitEnter(car) {
   }
 }
 function pitExit(car) {
+  car.dist = (car.lap + 1) * R.L + PIT_F * R.L; car._pitCross = true; // ピットレーン出口（ゴールラインを通過）
   car.tyre = car.newTyre; car.used.add(car.tyre); if (!isDry(car.tyre)) R.anyWet = true;
-  car.wear = 0; car.age = 0; car.damage = 0; car._warned70 = car._warned85 = false; car.mismatchLaps = 0;
+  car.wear = 0; car.age = 0; car.damage = 0; car.flat = 0; car._warned70 = car._warned85 = false; car.mismatchLaps = 0;
   car.curLT = lapTime(car) + (R.c.baseLap / 90) * 1.2; // アウトラップ
   if (car.player) {
     const st = car.pitStationary;
@@ -716,21 +810,48 @@ function pitExit(car) {
 function collision(a, b) {
   const victim = Math.random() < 0.5 ? a : b;
   addLog(`💥 <b>${a.d.code}</b> と <b>${b.d.code}</b> が接触！`);
+  rec('collision', `${a.d.code} と ${b.d.code} が接触`, [a.d.code, b.d.code], 9);
   if (Math.random() < clamp(CONTACT_RETIRE * victim.team.crashMul, 0.1, 0.5)) retire(victim, 'crash');
   else { victim.damage = rnd(0.4, 1.4); if (!victim.player) victim.box = victim.tyre === 'S' ? 'M' : victim.tyre; if (victim.player) { radio(victim, 'フロントウイングが壊れた！', true); event(`${victim.d.code}: ダメージ`, '#e10600'); } }
 }
 
 function retire(car, kind) {
-  car.out = true; car.reason = kind === 'crash' ? 'クラッシュ' : 'トラブル'; car.ovMode = false;
-  addLog(`${kind === 'crash' ? '💥' : '⚙️'} <b>${car.d.name}</b> ${car.reason}でリタイア（L${car.lap}）`);
+  const fr = (((car.dist / R.L) % 1) + 1) % 1, g = R.prof.gAt(fr), braking = R.prof.inBrakeAt(fr);
+  let desc;
+  if (kind === 'crash') {
+    desc = braking ? pick(['ブレーキングで止まれずバリアへ', 'ロックアップしてバリアにヒット', 'ブレーキングで姿勢を崩しスピン'])
+      : Math.abs(g) > 0.4 ? pick(['コーナーで姿勢を崩しバリアにヒット', 'コーナー立ち上がりでスピン', '縁石に乗ってコントロールを失う'])
+      : pick(['高速区間でコントロールを失う', 'マシンがバウンスしてウォールにヒット', 'タイヤのパンクでコースオフ']);
+    if (R.wet > 0.3) desc = pick(['濡れた路面でスピン', 'アクアプレーニングでコースオフ', desc]);
+  } else desc = pick(['パワーユニットのトラブル', 'ギアボックスのトラブル', 'ブレーキのトラブル', '油圧系のトラブル']);
+  car.out = true; car.outAt = R.time; car.crashDesc = desc; car.crashFrac = fr;
+  car.crashSide = g !== 0 ? -Math.sign(g) : (Math.random() < 0.5 ? 1 : -1); // コーナーのアウト側に止まる
+  car.reason = kind === 'crash' ? 'クラッシュ' : 'トラブル'; car.ovMode = false; car.armed = false; car.bat = null; car.def = null; car.plan = null;
+  addLog(`${kind === 'crash' ? '💥' : '⚙️'} <b>${car.d.name}</b> ${desc}（L${car.lap}）→ リタイア`);
+  rec(kind === 'crash' ? 'crash' : 'failure', `${car.d.code} ${desc}`, [car.d.code], kind === 'crash' ? 10 : 6, fr);
   if (car.player) radio(car, pick(kind === 'crash' ? RADIO.crash : RADIO.failure), true);
   event(`${car.d.code} リタイア`, '#e10600');
-  // 事故の度合いで SC / VSC / 黄旗
-  const r = Math.random();
-  let type = 'SC'; // リタイアが出たら必ずセーフティカー
+  // リタイアが出たら必ずセーフティカー
+  let type = 'SC';
   if (R.checkered || R.leaderLap >= R.c.laps - 1) type = null;
   if (!type) { R.yellow = R.c.baseLap * 0.5; return; }
   deploySC(type);
+}
+
+// ---- ロックアップ：ブレーキングのタイミング・攻め方・路面・タイヤで決まる ----
+function lockupChance(car, extra = 1) {
+  return (0.005 / Math.max(4, R.prof.nEv)) * (1 + (car.d.aggr - 0.5) * 1.2) * (1 + (1 - car.d.cons) * 2) * (1 + R.wet * 3) * (car.mode === 'push' ? 1.4 : car.mode === 'save' ? 0.7 : 1) * (car.wear > 70 ? 1.6 : 1) * extra;
+}
+function doLockup(car, bk, forceWide) {
+  if (car.lock && R.time < car.lock.until) return;
+  const wide = forceWide !== undefined ? forceWide : Math.random() < 0.45 + R.wet * 0.3;
+  car.lock = { until: R.time + 2.0, wide, side: bk && bk.side ? bk.side : 1 };
+  car.flat = (car.flat || 0) + rnd(0.08, 0.3);   // フラットスポット：タイヤが振動して周回タイムが落ちる
+  car.wear = Math.min(100, car.wear + rnd(1.5, 3.5));
+  if (car.bat) { car.bat.mode = 'abort'; car.bat.tEnd2 = R.time + 1.5; car.bat.tEnd = R.time + 3; }
+  addLog(`🌫️ <b>${car.d.code}</b> ブレーキングでロックアップ${wide ? '（ブレーキングでオーバーラン、コースの外側へ）' : ''}`);
+  rec('lockup', `${car.d.code} ロックアップ${wide ? '・オーバーラン' : ''}`, [car.d.code], wide ? 5 : 3);
+  if (car.player) { radio(car, pick(['ロックアップした！フラットスポットが出たかも', 'ブレーキでロックした、曲がれなかった', 'タイヤから煙が！']), true); event(`${car.d.code}: ロックアップ`, '#ff8a1f'); }
 }
 
 function deploySC(type) {
@@ -740,6 +861,7 @@ function deploySC(type) {
   else R.sc = { type, until: R.leaderLap + laps, fresh: true };
   R.scCar = 0;
   addLog(`🚨 <b>${type === 'SC' ? 'セーフティカー' : 'バーチャル・セーフティカー'}</b>（約${laps}周）`);
+  rec('sc', type === 'SC' ? 'セーフティカー導入' : 'VSC導入', [], 6);
   event(type === 'SC' ? 'SAFETY CAR' : 'VIRTUAL SAFETY CAR', '#ffd400', true);
   R.cars.filter(c => c.player && !c.out).forEach(c => { if (Math.random() < 0.6) radio(c, pick(RADIO.sc), true); });
   R.cars.forEach(c => { if (!c.out && !c.finished && c.pitTimer <= 0) c.curLT = lapTime(c); });
@@ -765,7 +887,7 @@ function finishRace() {
   res.forEach(c => { if (!c.out && !R.anyWet && [...c.used].filter(isDry).length < 2) { c.dsq = true; } });
   const classified = res.filter(c => !c.out && !c.dsq);
   classified.forEach((c, i) => { c.pos = i + 1; c.pts = POINTS[i] || 0; champ[c.d.code] = (champ[c.d.code] || 0) + c.pts; });
-  store.set('champ26', champ);
+  store.set('champ26b', champ);
   roundIdx = CIRCUITS.indexOf(R.c) + 1; store.set('round', roundIdx);
   R.cars.filter(c => c.player).forEach(c => {
     if (c.out || c.dsq) return;
@@ -874,12 +996,13 @@ function updateUI() {
   const c = R.c; const ord = order(); const leader = ord[0];
   $('#lapInfo').textContent = `LAP ${Math.min(c.laps, R.leaderLap + 1)}/${c.laps}`;
   const f = $('#flagInfo');
-  if (R.checkered) { f.className = 'flag chk'; f.textContent = 'CHEQUERED'; }
+  if (R.checkered && !R.rp) { f.className = 'flag chk'; f.textContent = 'CHEQUERED'; }
   else if (R.sc) { f.className = 'flag ' + R.sc.type.toLowerCase(); f.textContent = R.sc.type; }
   else if (R.yellow > 0) { f.className = 'flag yel'; f.textContent = 'YELLOW'; }
   else { f.className = 'flag green'; f.textContent = 'GREEN'; }
-  const rainTxt = R.rainNow > 0.6 ? '🌧️ 強い雨' : R.rainNow > 0.25 ? '🌧️ 雨' : R.rainNow > 0.03 ? '🌦️ 小雨' : '☀️ 晴れ';
-  $('#weatherInfo').innerHTML = `${rainTxt}　路面 ${R.wet < 0.05 ? 'ドライ' : R.wet < 0.13 ? 'ダンプ' : R.wet < 0.55 ? 'ウェット' : 'ヘビーウェット'}（${Math.round(R.wet * 100)}%）<br>${c.name}`;
+  const wicon = R.rainNow > 0.6 ? '⛈️' : R.rainNow > 0.25 ? '🌧️' : R.rainNow > 0.03 ? '🌦️' : '☀️', wlabel = R.rainNow > 0.6 ? '強い雨' : R.rainNow > 0.25 ? '雨' : R.rainNow > 0.03 ? '小雨' : '晴れ';
+  const road = R.wet < 0.05 ? 'ドライ' : R.wet < 0.13 ? 'ダンプ' : R.wet < 0.55 ? 'ウェット' : 'ヘビーウェット';
+  $('#weatherInfo').innerHTML = `<span class="wxi">${wicon}</span><span class="wxt"><b>${wlabel}</b><br>路面 ${road}（${Math.round(R.wet * 100)}%）</span>`;
   $('#curSpeed').textContent = R.phase === 'grid' ? 'グリッド' : `実行 ${effectiveSpeed()}x`;
   if (uiTick++ % 6) return; // 以下は重いので間引き
 
@@ -915,7 +1038,7 @@ function updateUI() {
     el.querySelector('.ll').textContent = isFinite(car.lastLap) ? fmtT(car.lastLap) : '-';
     el.querySelector('.bl').textContent = isFinite(car.bestLap) ? fmtT(car.bestLap) : '-';
     el.querySelector('.st').textContent = car.stops;
-    el.querySelector('.ov').innerHTML = car.ovMode ? '<span style="color:#00d2ff">OVERTAKE</span>' : { save: 'SAVE', std: 'STD', push: 'PUSH' }[car.mode];
+    el.querySelector('.ov').innerHTML = car.ovMode ? '<span style="color:#00d2ff">OVERTAKE</span>' : car.aero > 0.5 ? '<span style="color:#3ddc84">STRAIGHT</span>' : { save: 'SAVE', std: 'STD', push: 'PUSH' }[car.mode];
     el.querySelectorAll('.modebtn').forEach(b => b.classList.toggle('sel', b.dataset.m === car.mode));
     const bb = el.querySelector('.boxbtn');
     bb.classList.toggle('on', !!car.box);
@@ -928,6 +1051,9 @@ function updateUI() {
     else if (!R.anyWet && [...car.used].filter(isDry).length < 2) st = 'ℹ️ 2種類のドライコンパウンド使用義務 未消化';
     if (car.bat) st = car.bat.mode === 'pass' ? '⚔️ オーバーテイク中（並走）' : car.bat.mode === 'abort' ? '↩️ 仕掛け失敗、引く' : `⚔️ ${car.bat.side > 0 ? '右' : '左'}インサイドへライン変更、仕掛け中`;
     else if (car.def && R.time < car.def.until) st = '🛡️ ディフェンス中（インサイドを閉める）';
+    else if (car.ovMode) st = '🔵 オーバーテイクモード作動中（追加デプロイ）';
+    else if (car.armed) st = '🔵 オーバーテイクモード待機（次のゾーンで使用）';
+    else if (car.aero > 0.5) st = '🟢 ストレートモード（ウイングが開いて直線で速い）';
     else if (car.tow > 0.008) st = '💨 スリップストリームで接近中';
     if (car.damage) st += ' 🔧ダメージあり';
     el.querySelector('.status').textContent = st;
@@ -980,6 +1106,15 @@ function drawRace() {
   if (R._mmKey !== key) {
     R._mmKey = key; R._mm = document.createElement('canvas'); R._mm.width = w; R._mm.height = h;
     R._mmGeo = drawTrack(R._mm.getContext('2d'), w, h, c, R.track, { wet: R.wet, mini: R.is3d });
+    { // アクティベーションゾーン（緑）と検出ポイント（青）を地図に表示
+      const mc = R._mm.getContext('2d'), { sx, sy, tw } = R._mmGeo;
+      R.prof.zones.forEach(z => {
+        mc.beginPath(); const n = 40; let a1 = z.a1; if (a1 < z.a0) a1 += R.prof.K;
+        for (let k = 0; k <= n; k++) { const q = R.track.at((z.a0 + (a1 - z.a0) * k / n) / R.prof.K); k ? mc.lineTo(sx(q[0]), sy(q[1])) : mc.moveTo(sx(q[0]), sy(q[1])); }
+        mc.strokeStyle = '#2fd34a'; mc.lineWidth = Math.max(2, tw * 0.5); mc.lineCap = 'round'; mc.stroke();
+        const d = R.track.at(z.det / R.prof.K); mc.beginPath(); mc.arc(sx(d[0]), sy(d[1]), Math.max(3, tw * 0.55), 0, 7); mc.fillStyle = '#2a7fff'; mc.fill();
+      });
+    }
   }
   ctx.drawImage(R._mm, 0, 0);
   const { sx, sy, tw } = R._mmGeo;
@@ -1018,6 +1153,96 @@ function drawRace() {
   R.cars.filter(c => c.player).forEach(drawPitAnim);
 }
 
+
+// =============================================================
+//  リプレイ集（ハイライト）
+//  レース中に0.4秒ごとの状態を記録し、見どころ（クラッシュ・接触・オーバーテイク・ロックアップ・
+//  SC・スタート・フィニッシュ）を点数で選んで、前後数秒ずつ3Dで再生する
+// =============================================================
+const TYRE_IDX = ['S', 'M', 'H', 'I', 'W'], SNAP_N = 11;
+function snapshot() {
+  R._lastSnap = R.time;
+  const n = R.cars.length, a = new Float32Array(5 + n * SNAP_N);
+  a[0] = R.time; a[1] = R.wet; a[2] = R.rainNow; a[3] = R.sc ? (R.sc.type === 'SC' ? 2 : 1) : 0; a[4] = R.leaderLap;
+  R.cars.forEach((c, i) => {
+    const o = 5 + i * SNAP_N;
+    a[o] = c.dist; a[o + 1] = c.lat || 0; a[o + 2] = c.latV || 0; a[o + 3] = c.pitTimer > 0 ? c.pitTimer : 0; a[o + 4] = c.pitTotal || 0; a[o + 5] = c.pitStationary || 0;
+    a[o + 6] = c.out ? 1 : 0; a[o + 7] = TYRE_IDX.indexOf(c.tyre); a[o + 8] = TYRE_IDX.indexOf(c.newTyre || c.tyre); a[o + 9] = c.aero || 0;
+    a[o + 10] = c.lock && R.time < c.lock.until ? (c.lock.wide ? 2 : 1) : 0;
+  });
+  R.snaps.push(a);
+}
+function buildHighlights() {
+  const pool = R.events.filter(e => e.score > 0), chosen = [], typeCount = {};
+  while (chosen.length < 10) {
+    let best = null, bs = -1;
+    for (const e of pool) {
+      if (chosen.includes(e) || !chosen.every(c => Math.abs(c.t - e.t) >= 22)) continue;
+      const sc = e.score - (typeCount[e.type] || 0) * 1.5; // 同じ種類ばかりにならないよう点数を下げる
+      if (sc > bs) { bs = sc; best = e; }
+    }
+    if (!best || bs < 1) break;
+    chosen.push(best); typeCount[best.type] = (typeCount[best.type] || 0) + 1;
+  }
+  chosen.sort((a, b) => a.t - b.t);
+  return chosen.map(e => ({ ...e, start: Math.max(0.4, e.t - 6), end: Math.min(R.time, e.t + 7) }));
+}
+function applySnap(t) {
+  const sn = R.snaps; let lo = 0, hi = sn.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (sn[m][0] <= t) lo = m; else hi = m; }
+  const a = sn[lo], b = sn[Math.min(sn.length - 1, lo + 1)], u = b[0] > a[0] ? clamp((t - a[0]) / (b[0] - a[0]), 0, 1) : 0;
+  R.time = t; R.wet = a[1] + (b[1] - a[1]) * u; R.rainNow = a[2]; R.sc = a[3] ? { type: a[3] === 2 ? 'SC' : 'VSC', until: 0 } : null; R.leaderLap = a[4];
+  R.cars.forEach((c, i) => {
+    const o = 5 + i * SNAP_N, f = k => a[o + k] + (b[o + k] - a[o + k]) * u;
+    c.dist = f(0); c.lat = f(1); c.latV = f(2); c.pitTimer = a[o + 3]; c.pitTotal = a[o + 4]; c.pitStationary = a[o + 5];
+    c.out = a[o + 6] === 1; c.finished = false; c.tyre = TYRE_IDX[a[o + 7]] || c.tyre; c.newTyre = TYRE_IDX[a[o + 8]] || c.tyre; c.aero = f(9);
+    c.lock = a[o + 10] ? { until: 1e12, wide: a[o + 10] === 2 } : null; c.age = c.age || 0;
+  });
+}
+function startReplay() {
+  const clips = buildHighlights(); if (!clips.length) return;
+  R.rp = { clips, i: 0, speed: 1, paused: false, t: 0, active: true, last: performance.now() };
+  showScreen('race'); $('#race').classList.add('replaying');
+  R.cars.forEach(c => { c.bat = null; c.def = null; c.armed = false; });
+  renderReplayBar(); V3.resize(); resizeCanvas(); R._mmKey = null;
+  setReplayClip(0);
+  requestAnimationFrame(replayLoop);
+}
+function setReplayClip(i) {
+  const rp = R.rp, c = rp.clips[i]; rp.i = i; rp.t = c.start; rp.paused = false;
+  const code = c.codes && c.codes[0]; V3.setMode('tv'); setFocus(code ? 'code:' + code : 'leader');
+  document.querySelectorAll('#camBar [data-cam]').forEach(x => x.classList.toggle('sel', x.dataset.cam === 'tv'));
+  $('#replayTitle').innerHTML = `<small>ハイライト ${i + 1}/${rp.clips.length}　L${c.lap}</small><b>${c.title}</b>`;
+  document.querySelectorAll('#replayBar .clips button').forEach((b, k) => b.classList.toggle('sel', k === i));
+  $('#btnRpPause').textContent = '⏸';
+}
+function renderReplayBar() {
+  const rp = R.rp;
+  $('#replayBar').innerHTML = `<div class="rtitle" id="replayTitle"></div>
+    <div class="rctl"><button id="btnRpPrev">⏮</button><button id="btnRpPause">⏸</button><button id="btnRpNext">⏭</button>
+    <button data-rs="0.5">0.5x</button><button data-rs="1" class="sel">1x</button><button data-rs="2">2x</button><button id="btnRpClose" class="close">✕ 閉じる</button></div>
+    <div class="clips">${rp.clips.map((c, k) => `<button data-k="${k}">${k + 1}. ${c.type === 'crash' ? '💥' : c.type === 'collision' ? '💢' : c.type === 'pass' ? '⚔️' : c.type === 'lockup' ? '🌫️' : c.type === 'sc' ? '🚨' : c.type === 'start' ? '🚦' : c.type === 'finish' ? '🏁' : '⚙️'}</button>`).join('')}</div>`;
+  $('#btnRpPrev').onclick = () => setReplayClip(Math.max(0, rp.i - 1));
+  $('#btnRpNext').onclick = () => setReplayClip(Math.min(rp.clips.length - 1, rp.i + 1));
+  $('#btnRpPause').onclick = () => { rp.paused = !rp.paused; $('#btnRpPause').textContent = rp.paused ? '▶' : '⏸'; };
+  $('#replayBar').querySelectorAll('[data-rs]').forEach(b => b.onclick = () => { rp.speed = +b.dataset.rs; $('#replayBar').querySelectorAll('[data-rs]').forEach(x => x.classList.toggle('sel', x === b)); });
+  $('#replayBar').querySelectorAll('.clips button').forEach(b => b.onclick = () => setReplayClip(+b.dataset.k));
+  $('#btnRpClose').onclick = stopReplay;
+}
+function stopReplay() {
+  if (!R.rp) return; R.rp.active = false; R.rp = null;
+  $('#race').classList.remove('replaying'); showScreen('podium');
+  if (window.THREE && R._top) { try { V3.podium($('#podiumCanvas'), R._top, R.c); } catch (e) { podiumAnim(R._top); } }
+}
+function replayLoop(now) {
+  const rp = R && R.rp; if (!rp || !rp.active) return;
+  const dt = Math.min(0.1, (now - rp.last) / 1000); rp.last = now;
+  const c = rp.clips[rp.i];
+  if (!rp.paused) { rp.t += dt * rp.speed; if (rp.t > c.end) { if (rp.i < rp.clips.length - 1) setReplayClip(rp.i + 1); else { rp.t = c.end; rp.paused = true; $('#btnRpPause').textContent = '▶'; } } }
+  applySnap(rp.t); drawRace(); updateUI();
+  requestAnimationFrame(replayLoop);
+}
+
 // =============================================================
 //  表彰式
 // =============================================================
@@ -1034,8 +1259,10 @@ function showPodium(res, classified) {
     }).join('')}</table>`;
   $('#btnNext').onclick = () => { setup.circuit = CIRCUITS[roundIdx % CIRCUITS.length]; prefs.circuit = setup.circuit.id; savePrefs(); showScreen('setup'); renderSetup(); };
   $('#btnToStandings').onclick = openStandings;
-  if (R.is3d) V3.dispose();
+  $('#btnReplay').onclick = startReplay;
+  $('#btnReplay').style.display = R.is3d && R.snaps.length > 10 ? '' : 'none';
   let ok3d = false;
+  R._top = top;
   if (window.THREE) { try { V3.podium($('#podiumCanvas'), top, R.c); ok3d = true; } catch (e) { console.warn(e); } }
   if (!ok3d) podiumAnim(top);
 }
@@ -1119,7 +1346,7 @@ function renderStandings(tab) {
 document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => renderStandings(b.dataset.tab));
 $('#closeStandings').onclick = () => $('#standingsModal').classList.add('hidden');
 $('#btnStandings').onclick = openStandings;
-$('#btnReset').onclick = () => { const b = $('#btnReset'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'もう一度タップでリセット'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'シーズンをリセット'; }, 3000); return; } delete b.dataset.armed; b.textContent = 'シーズンをリセット'; { champ = zeroPoints(); roundIdx = 0; store.set('champ26', champ); store.set('round', 0); computePace(); setup.circuit = CIRCUITS[0]; renderSetup(); } };
+$('#btnReset').onclick = () => { const b = $('#btnReset'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'もう一度タップでリセット'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'シーズンをリセット'; }, 3000); return; } delete b.dataset.armed; b.textContent = 'シーズンをリセット'; { champ = zeroPoints(); roundIdx = 0; store.set('champ26b', champ); store.set('round', 0); computePace(); setup.circuit = CIRCUITS[0]; renderSetup(); } };
 $('#btnStart').onclick = startRace;
 
 function showScreen(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); window.scrollTo(0, 0); }
