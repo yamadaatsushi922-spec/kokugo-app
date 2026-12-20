@@ -32,7 +32,7 @@ function computePace() {
   TEAMS.forEach((t, i) => {
     t.pace = 1 - (tg[i] - gmin) / (gmax - gmin) * 0.5;
     t.points = t.drivers.reduce((s, d) => s + (champ[d.code] || 0), 0);
-    t.reliability = (DNF_RATE_2026[t.realId] ?? 0.12) * 0.55;
+    t.reliability = (DNF_RATE_2026[t.realId] ?? 0.12) * 0.2;
     t.crashMul = 0.6 + (1 - t.pace) * 1.8; // クラッシュしやすさ：最強チーム0.6倍〜最下位チーム1.5倍
     const [a, b] = t.drivers;
     t.drivers.forEach(d => {
@@ -223,9 +223,7 @@ const setup = {
   team: TEAMS.find(t => t.id === prefs.team) || TEAMS[0],
   tyres: Array.isArray(prefs.tyres) ? prefs.tyres.slice(0, 2) : ['M', 'M'], weather: null,
 };
-if ('radio' in prefs) $('#optRadio').checked = prefs.radio;
 if ('autoSlow' in prefs) $('#optAutoSlow').checked = prefs.autoSlow;
-$('#optRadio').onchange = () => { prefs.radio = $('#optRadio').checked; savePrefs(); };
 $('#optAutoSlow').onchange = () => { prefs.autoSlow = $('#optAutoSlow').checked; savePrefs(); };
 function chooseWeather(c) { return pick(c.weather); }
 
@@ -305,7 +303,7 @@ function startRace() {
   R = {
     c, L, prof, track: c._track, W: c.width || 14, Wd, wx: setup.weather, time: 0, leaderLap: 0, checkered: false, finished: false,
     sc: null, scCar: 0, wet: wetStart ? wetStart.i * 0.9 : 0, rainNow: 0, target: 1, slowUntil: 0, paused: false,
-    radioOn: $('#optRadio').checked, autoSlow: $('#optAutoSlow').checked, finishOrder: [], yellow: 0, log: [],
+    autoSlow: $('#optAutoSlow').checked, finishOrder: [], yellow: 0, log: [],
     cars: grid.map((d, i) => {
       const player = d.team === setup.team;
       const pIdx = player ? d.team.drivers.indexOf(d) : -1;
@@ -330,11 +328,12 @@ function startRace() {
   $('#camBar').style.display = R.is3d ? '' : 'none';
   resizeCanvas(); if (R.is3d) V3.resize();
   addLog(`<b>${c.name}</b> スタート！ 天候データ: ${R.wx.year}年`);
-  // グリッド → 5連ライト → ライツアウト。レース開始時の倍速は常に1倍（その後は自由に変更可）
+  // ライツアウトの演出はなし：レース開始と同時にスタート。開始時の倍速は常に1倍（その後は自由に変更可）
   R.events = []; R.snaps = []; R._lastSnap = -9;
-  R.phase = 'grid'; R.gridT = 0; R.holdT = rnd(0.5, 2.6);
-  addLog('🚦 グリッドに整列。まもなくスタート');
-  buildLights();
+  R.phase = 'race';
+  assignReactions();
+  { const sw = startWeather(R.wx); addLog(`${sw.icon} スタート時の天候：<b>${sw.label}</b>（路面 ${sw.road}）`); event(`${sw.icon} ${sw.label} / 路面 ${sw.road}`, '#2f7dff'); }
+  rec('start', 'スタート', R.cars.slice(0, 3).map(c => c.d.code), 6);
   lastFrame = performance.now();
   requestAnimationFrame(loop);
 }
@@ -416,38 +415,28 @@ function wearPerLap(car) {
 
 // ---------- メインループ ----------
 let lastFrame = 0;
-function effectiveSpeed() { return R.phase === 'grid' || performance.now() < R.slowUntil ? 1 : R.target; }
+function effectiveSpeed() { return performance.now() < R.slowUntil ? 1 : R.target; }
 
-// ---- スタートライト ----
-const LIGHT_T0 = 3.0; // グリッドを見せる秒数
-function buildLights() {
-  const box = $('#startLights');
-  const sw = startWeather(R.wx);
-  box.innerHTML = '<div class="lamps">' + '<i></i>'.repeat(5) + '</div><div class="msg">LIGHTS OUT まで</div><div class="wxline">' + sw.icon + ' スタート時の天候：<b>' + sw.label + '</b>（路面 ' + sw.road + '）</div><button id="skipStart">スキップ ▶▶</button>';
-  box.style.display = 'flex';
-  $('#skipStart').onclick = () => { R.gridT = Math.max(R.gridT, LIGHT_T0 + 5 + R.holdT - 0.01); };
-}
-function updateLights(dt) {
-  R.gridT += dt;
-  const t = R.gridT - LIGHT_T0, n = t < 0 ? 0 : Math.min(5, Math.floor(t) + 1);
-  const lamps = document.querySelectorAll('#startLights .lamps i');
-  const out = t >= 5 + R.holdT;
-  lamps.forEach((el, i) => el.classList.toggle('on', !out && i < n));
-  const msg = $('#startLights .msg');
-  if (msg) msg.textContent = out ? '' : t < 0 ? `グリッド（あと${Math.ceil(-t)}秒でライト点灯）` : n < 5 ? 'READY…' : 'LIGHTS OUT まで…';
-  if (out) {
-    R.phase = 'race'; $('#startLights').style.display = 'none';
-    event('LIGHTS OUT — GO GO GO!', '#e10600'); addLog('🟢 <b>ライツアウト！</b> レーススタート');
-    R.cars.forEach(c => c.startV = 0);
-    rec('start', 'ライツアウト：スタート', R.cars.slice(0, 3).map(c => c.d.code), 6);
-  }
+// ---- スタートの反応速度：全員の平均値ではなく、そのレースごとにドライバーごとにランダムに引く ----
+function assignReactions() {
+  R.cars.forEach(c => {
+    const d = c.d, mean = 0.17 + (1 - d.skill) * 0.4 + (1 - d.cons) * 0.12;                 // ドライバーごとの目安（秒）
+    const pool = [mean - 0.05, mean - 0.03, mean - 0.01, mean, mean + 0.02, mean + 0.04, mean + 0.07, mean + 0.11];
+    let r = pool[Math.floor(Math.random() * pool.length)] + (Math.random() - 0.5) * 0.03;
+    const x = Math.random();
+    if (x < 0.015) r += rnd(0.9, 1.8);        // エンジンストール寸前の大出遅れ
+    else if (x < 0.07) r += rnd(0.2, 0.5);    // 出遅れ
+    c.react = clamp(r, 0.12, 2.6); c.startV = 0;
+  });
+  const arr = [...R.cars].sort((a, b) => a.react - b.react), best = arr[0], worst = arr[arr.length - 1];
+  const mine = R.cars.filter(c => c.player).map(c => `${c.d.code} ${c.react.toFixed(2)}秒`).join(' / ');
+  addLog(`🚦 スタート反応：最速 <b>${best.d.code}</b> ${best.react.toFixed(2)}秒 ／ 最遅 <b>${worst.d.code}</b> ${worst.react.toFixed(2)}秒　（自分: ${mine}）`);
 }
 function loop(now) {
   if (!R || R.finished) return;
   const realDt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
-  if (R.phase === 'grid') { if (!R.paused) updateLights(realDt); }
-  else if (!R.paused) {
+  if (!R.paused) {
     let simDt = realDt * effectiveSpeed();
     const step = 0.2;
     let guard = 0;
@@ -559,7 +548,7 @@ function tick(dt) {
       const spA = Math.max(5, spAt(a)), minGap = (scOn ? 0.55 : 0.2) * spA;
       if (car.gapM < minGap && Math.abs(a.lat - car.lat) < 2.0) sp = Math.min(sp, spA * (0.7 + 0.3 * Math.max(0, car.gapM) / minGap));
     }
-    if (car.lap === 0) { car.startV = (car.startV || 0) + 10 * dt; sp = Math.min(sp, car.startV); } // 停止状態からの発進加速
+    if (car.lap === 0) { if (R.time >= (car.react || 0)) car.startV = (car.startV || 0) + 10 * dt; sp = Math.min(sp, car.startV || 0); } // 反応時間のあと、停止状態から発進加速
     car.dist += sp * dt;
     const nowFrac = car.dist / R.L;
     // ピットレーン入口の通過：AIはここでピットの判断をし、ボックス指示が出ていればピットイン
@@ -653,7 +642,7 @@ function tick(dt) {
 }
 
 // クラッシュ頻度の調整値（1レースにクラッシュ1〜2台が目安。雨・弱いチーム・攻撃的なドライバーで増える）
-const CRASH_BASE = 0.5, CONTACT_RETIRE = 0.25;
+const CRASH_BASE = 0.42, CONTACT_RETIRE = 0.2;
 
 // ---- 仕掛け：スリップストリームで詰め、ブレーキングポイントでインサイドに飛び込む ----
 function startAttack(b, a, nb) {
@@ -900,27 +889,8 @@ function finishRace() {
 // =============================================================
 //  無線・イベント
 // =============================================================
-let ttsQueue = 0;
-function radio(car, text, important) {
-  if (!car.player) return;
-  const cd = important ? 6 : car.curLT * 2; // 重要でない無線は2周に1回まで
-  if (R.time - car.radioCD < cd && !R.finished) return;
-  car.radioCD = R.time;
-  const feed = $('#radioFeed');
-  const el = document.createElement('div');
-  el.className = 'radio-msg'; el.style.borderColor = car.team.color;
-  el.innerHTML = `<b>📻 ${car.d.name}</b>${text}`;
-  feed.appendChild(el);
-  while (feed.children.length > 3) feed.removeChild(feed.firstChild);
-  setTimeout(() => el.remove(), 6000);
-  addLog(`📻 <b>${car.d.code}</b>「${text}」`);
-  if (R.radioOn && 'speechSynthesis' in window && ttsQueue < 2) {
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'ja-JP'; u.rate = 1.15 + car.d.temper * 0.2; u.pitch = 0.8 + car.pIdx * 0.3;
-    ttsQueue++; u.onend = u.onerror = () => ttsQueue--;
-    speechSynthesis.speak(u);
-  }
-}
+// 無線（ドライバーの声・字幕）は廃止。呼び出し側は残してあるが何もしない
+function radio() {}
 function playerRadio(text) { const c = R.cars.find(c => c.player && !c.out && !c.finished); if (c) radio(c, text); }
 function slowDown() { if (R && R.autoSlow && R.target > 1) R.slowUntil = performance.now() + 8000; }
 function event(text, color, slow) {
@@ -951,8 +921,6 @@ function buildRaceUI() {
   $('#tower').onclick = e => { const row = e.target.closest('.trow'); if (row && R.is3d) setFocus('code:' + row.dataset.code); };
   $('#btnLog').onclick = () => $('#race').classList.toggle('showlog');
   $('#btnPause').onclick = () => { R.paused = !R.paused; $('#btnPause').textContent = R.paused ? '▶' : '⏸'; };
-  $('#btnRadioToggle').onclick = () => { R.radioOn = !R.radioOn; $('#btnRadioToggle').style.opacity = R.radioOn ? 1 : 0.4; if (!R.radioOn) speechSynthesis && speechSynthesis.cancel(); };
-  $('#btnRadioToggle').style.opacity = R.radioOn ? 1 : 0.4;
   $('#log').innerHTML = '';
   const cards = R.cars.filter(c => c.player).sort((a, b) => a.pIdx - b.pIdx);
   $('#carCards').innerHTML = cards.map(c => `<div class="card" id="card${c.pIdx}" style="border-color:${c.team.color}">
@@ -1004,7 +972,7 @@ function updateUI() {
   const wicon = R.rainNow > 0.6 ? '⛈️' : R.rainNow > 0.25 ? '🌧️' : R.rainNow > 0.03 ? '🌦️' : '☀️', wlabel = R.rainNow > 0.6 ? '強い雨' : R.rainNow > 0.25 ? '雨' : R.rainNow > 0.03 ? '小雨' : '晴れ';
   const road = R.wet < 0.05 ? 'ドライ' : R.wet < 0.13 ? 'ダンプ' : R.wet < 0.55 ? 'ウェット' : 'ヘビーウェット';
   $('#weatherInfo').innerHTML = `<span class="wxi">${wicon}</span><span class="wxt"><b>${wlabel}</b><br>路面 ${road}（${Math.round(R.wet * 100)}%）</span>`;
-  $('#curSpeed').textContent = R.phase === 'grid' ? 'グリッド' : `実行 ${effectiveSpeed()}x`;
+  $('#curSpeed').textContent = `実行 ${effectiveSpeed()}x`;
   if (uiTick++ % 6) return; // 以下は重いので間引き
 
   const refSp = R.L / c.baseLap;
@@ -1283,7 +1251,6 @@ function podiumAnim(top) {
   const parts = [];
   const t0 = performance.now();
   const blocks = [{ i: 1, x: 0.25, hgt: 0.22 }, { i: 0, x: 0.5, hgt: 0.32 }, { i: 2, x: 0.75, hgt: 0.15 }];
-  if ('speechSynthesis' in window && R.radioOn && top[0]) { const u = new SpeechSynthesisUtterance(`優勝は、${top[0].team.name}、${top[0].d.name}！`); u.lang = 'ja-JP'; speechSynthesis.speak(u); }
   function frame(now) {
     if (!$('#podium').classList.contains('active')) return;
     const t = (now - t0) / 1000, w = cv.width, h = cv.height, ctx = cv.getContext('2d');
