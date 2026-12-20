@@ -949,6 +949,7 @@ function buildRaceUI() {
   $('#camBar').querySelectorAll('[data-cam]').forEach(b => b.onclick = () => { V3.setMode(b.dataset.cam); prefs.cam = b.dataset.cam; savePrefs(); $('#camBar').querySelectorAll('[data-cam]').forEach(x => x.classList.toggle('sel', x === b)); });
   $('#camBar').querySelectorAll('[data-foc]').forEach(b => b.onclick = () => setFocus(b.dataset.foc));
   $('#tower').onclick = e => { const row = e.target.closest('.trow'); if (row && R.is3d) setFocus('code:' + row.dataset.code); };
+  $('#btnLog').onclick = () => $('#race').classList.toggle('showlog');
   $('#btnPause').onclick = () => { R.paused = !R.paused; $('#btnPause').textContent = R.paused ? '▶' : '⏸'; };
   $('#btnRadioToggle').onclick = () => { R.radioOn = !R.radioOn; $('#btnRadioToggle').style.opacity = R.radioOn ? 1 : 0.4; if (!R.radioOn) speechSynthesis && speechSynthesis.cancel(); };
   $('#btnRadioToggle').style.opacity = R.radioOn ? 1 : 0.4;
@@ -962,7 +963,7 @@ function buildRaceUI() {
       <div>前周<b class="ll"></b></div><div>ベスト<b class="bl"></b></div><div>ストップ<b class="st"></b></div><div>モード<b class="ov"></b></div>
     </div>
     <div class="ctl"><span class="lbl">ドライビング指示</span>
-      <button class="modebtn" data-m="save">セーブ</button><button class="modebtn" data-m="std">スタンダード</button><button class="modebtn" data-m="push">プッシュ</button></div>
+      <button class="modebtn" data-m="save">セーブ</button><button class="modebtn" data-m="std">標準</button><button class="modebtn" data-m="push">攻め</button></div>
     <div class="ctl"><span class="lbl">次のタイヤ</span>${['S', 'M', 'H', 'I', 'W'].map(k => tyreBtn(k, c.nextTyre === k)).join('')}</div>
     <div class="ctl"><button class="boxbtn">BOX</button></div>
     <canvas class="pitcanvas" width="400" height="70"></canvas>
@@ -1007,7 +1008,14 @@ function updateUI() {
   if (uiTick++ % 6) return; // 以下は重いので間引き
 
   const refSp = R.L / c.baseLap;
+  // 小さい画面では、上位5台と自分の2台の前後だけ表示（3D画面を隠さない）
+  const compactTower = innerWidth < 900, showIdx = new Set([0, 1, 2, 3, 4]);
+  ord.forEach((c, i) => { if (c.player) { showIdx.add(i - 1); showIdx.add(i); showIdx.add(i + 1); } });
+  let lastShown = -1;
   $('#tower').innerHTML = ord.map((car, i) => {
+    if (compactTower && !showIdx.has(i)) return '';
+    const sep = compactTower && lastShown >= 0 && i - lastShown > 1 ? '<div class="tsep">⋮</div>' : ''; lastShown = i;
+    return sep + (() => {
     let g;
     if (car.out) g = 'DNF';
     else if (car.finished && R.finished && car.dsq) g = 'DSQ';
@@ -1022,6 +1030,7 @@ function updateUI() {
     const t = COMPOUNDS[car.tyre];
     return `<div class="trow ${car.player ? 'me' : ''} ${car.out ? 'out' : ''} ${R.focus === 'code:' + car.d.code ? 'focus' : ''}" data-code="${car.d.code}"><span class="p">${i + 1}</span><span class="c" style="background:${car.team.color}"></span>
       <span class="cd">${car.d.code}</span><span class="g">${g}</span><span class="tdot" style="border-color:${t.color};color:${t.color}">${car.age}</span></div>`;
+  })();
   }).join('');
 
   R.cars.filter(x => x.player).forEach(car => {
@@ -1042,7 +1051,7 @@ function updateUI() {
     el.querySelectorAll('.modebtn').forEach(b => b.classList.toggle('sel', b.dataset.m === car.mode));
     const bb = el.querySelector('.boxbtn');
     bb.classList.toggle('on', !!car.box);
-    bb.textContent = car.pitTimer > 0 ? 'IN PIT…' : car.box ? `BOX 指示中（${COMPOUNDS[car.box].jp}）— タップで取消` : `BOX（${COMPOUNDS[car.nextTyre].jp}に交換）`;
+    bb.textContent = car.pitTimer > 0 ? 'IN PIT…' : car.box ? `BOX指示中 ${COMPOUNDS[car.box].jp}（取消）` : `BOX → ${COMPOUNDS[car.nextTyre].jp}`;
     const mm = tyreMismatch(car);
     let st = '';
     if (car.out) st = `リタイア：${car.reason}`;
