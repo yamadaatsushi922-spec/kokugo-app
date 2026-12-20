@@ -15,11 +15,12 @@
   <header class="brand">
     <div class="logo">PIT WALL <span>26</span></div>
     <div class="sub">ピットウォール・ストラテジー・シミュレーター</div>
+    <div id="clinchBar"></div>
   </header>
 
   <div class="panel">
-    <h2>1. グランプリ</h2>
-    <select id="circuitSel"></select>
+    <h2>1. 今回のグランプリ（カレンダー順・固定）</h2>
+    <div id="roundHdr" class="roundhdr"></div>
     <div id="wxCard" class="wxcard"></div>
     <div id="circuitInfo" class="info"></div>
     <canvas id="previewCanvas" width="600" height="360"></canvas>
@@ -92,6 +93,19 @@
     </div>
   </div>
 </section>
+
+<!-- ============ シーズン結果発表 ============ -->
+<section id="finale" class="screen">
+  <canvas id="finaleCanvas"></canvas>
+  <div id="finaleTop"><button id="btnFinSkip">スキップ ▶▶</button><button id="btnFinSound">🔊</button></div>
+  <div id="finaleEnd" class="hidden">
+    <div id="finaleMsg"></div>
+    <button id="btnFinReel" class="big">🎬 シーズンのハイライト（見どころ10シーン）</button>
+    <button id="btnFinAgain">▶ 結果発表をもう一度見る</button>
+    <button id="btnFinNew" class="danger">🏁 新しいシーズンを始める</button>
+  </div>
+</section>
+<div id="reelLoading"></div>
 
 <!-- ============ ランキング ============ -->
 <div id="standingsModal" class="modal hidden">

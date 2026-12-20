@@ -217,9 +217,11 @@ function mix(a, b, t) { const pa = parseInt(a.slice(1), 16), pb = parseInt(b.sli
 // =============================================================
 // 選んだ選択肢（グランプリ・チーム・スタートタイヤ・オプション・倍速・カメラ）を保存して次回も復元
 const prefs = store.get('prefs', {});
+let seasonLog = store.get('season26', []);
+let clinched = store.get('clinch26', { drv: null, con: null });
 const savePrefs = () => store.set('prefs', prefs);
 const setup = {
-  circuit: CIRCUITS.find(c => c.id === prefs.circuit) || CIRCUITS[roundIdx % CIRCUITS.length],
+  circuit: CIRCUITS[Math.min(roundIdx, CIRCUITS.length - 1)],
   team: TEAMS.find(t => t.id === prefs.team) || TEAMS[0],
   tyres: Array.isArray(prefs.tyres) ? prefs.tyres.slice(0, 2) : ['M', 'M'], weather: null,
 };
@@ -228,13 +230,13 @@ $('#optAutoSlow').onchange = () => { prefs.autoSlow = $('#optAutoSlow').checked;
 function chooseWeather(c) { return pick(c.weather); }
 
 function renderSetup() {
-  const sel = $('#circuitSel');
-  sel.innerHTML = CIRCUITS.map((c, i) => `<option value="${i}">R${i + 1}  ${c.name} — ${c.track}</option>`).join('');
-  sel.value = CIRCUITS.indexOf(setup.circuit);
-  sel.onchange = () => { setup.circuit = CIRCUITS[+sel.value]; prefs.circuit = setup.circuit.id; savePrefs(); setup.weather = chooseWeather(setup.circuit); renderCircuitInfo(); };
+  // レースは選べない。カレンダー順（第1戦→第23戦）に固定で進む
+  setup.circuit = CIRCUITS[Math.min(roundIdx, CIRCUITS.length - 1)];
+  $('#roundHdr').innerHTML = `<small>第 ${Math.min(roundIdx + 1, CIRCUITS.length)} 戦 / 全 ${CIRCUITS.length} 戦</small><b>${setup.circuit.name}</b><span>${setup.circuit.track}</span>`;
   setup.weather = chooseWeather(setup.circuit);
   renderCircuitInfo();
   renderTeams();
+  renderClinchBar();
 }
 // スタート時の天候だけを分かりやすく表示（その後の天候変化は伏せておく）
 function startWeather(wx) {
@@ -878,6 +880,16 @@ function finishRace() {
   classified.forEach((c, i) => { c.pos = i + 1; c.pts = POINTS[i] || 0; champ[c.d.code] = (champ[c.d.code] || 0) + c.pts; });
   store.set('champ26b', champ);
   roundIdx = CIRCUITS.indexOf(R.c) + 1; store.set('round', roundIdx);
+  // シーズンの記録（結果発表・振り返りで使う）
+  const pl = R.cars.filter(c => c.player);
+  seasonLog[roundIdx - 1] = { round: roundIdx, id: R.c.id, name: R.c.name, team: setup.team.id,
+    results: res.map(c => ({ code: c.d.code, team: c.team.id, pos: c.out || c.dsq ? null : c.pos, pts: c.pts || 0, out: c.out ? (c.reason || 'DNF') : (c.dsq ? 'DSQ' : '') , grid: c.grid, stops: c.stops })),
+    passes: R.passes || 0, lockups: R.events.filter(e => e.type === 'lockup').length, scs: R.events.filter(e => e.type === 'sc').length };
+  store.set('season26', seasonLog);
+  { const ci = clinchInfo(); R.newClinch = {};
+    if (ci.drvClinched && !clinched.drv) { clinched.drv = { code: ci.drv.code, round: roundIdx }; R.newClinch.drv = ci.drv; }
+    if (ci.conClinched && !clinched.con) { clinched.con = { id: ci.con.id, round: roundIdx }; R.newClinch.con = ci.con; }
+    store.set('clinch26', clinched); }
   R.cars.filter(c => c.player).forEach(c => {
     if (c.out || c.dsq) return;
     radio(c, pick(c.pos === 1 ? RADIO.win : c.pos <= 3 ? RADIO.podium : c.pos <= 10 ? RADIO.points : RADIO.noPoints), true);
@@ -1199,23 +1211,27 @@ function renderReplayBar() {
     <div class="rctl"><button id="btnRpPrev">⏮</button><button id="btnRpPause">⏸</button><button id="btnRpNext">⏭</button>
     <button data-rs="0.5">0.5x</button><button data-rs="1" class="sel">1x</button><button data-rs="2">2x</button><button id="btnRpClose" class="close">✕ 閉じる</button></div>
     <div class="clips">${rp.clips.map((c, k) => `<button data-k="${k}">${k + 1}. ${c.type === 'crash' ? '💥' : c.type === 'collision' ? '💢' : c.type === 'pass' ? '⚔️' : c.type === 'lockup' ? '🌫️' : c.type === 'sc' ? '🚨' : c.type === 'start' ? '🚦' : c.type === 'finish' ? '🏁' : '⚙️'}</button>`).join('')}</div>`;
-  $('#btnRpPrev').onclick = () => setReplayClip(Math.max(0, rp.i - 1));
-  $('#btnRpNext').onclick = () => setReplayClip(Math.min(rp.clips.length - 1, rp.i + 1));
+  const go = i => (rp.reel ? setReelClip : setReplayClip)(i);
+  $('#btnRpPrev').onclick = () => go(Math.max(0, rp.i - 1));
+  $('#btnRpNext').onclick = () => go(Math.min(rp.clips.length - 1, rp.i + 1));
   $('#btnRpPause').onclick = () => { rp.paused = !rp.paused; $('#btnRpPause').textContent = rp.paused ? '▶' : '⏸'; };
   $('#replayBar').querySelectorAll('[data-rs]').forEach(b => b.onclick = () => { rp.speed = +b.dataset.rs; $('#replayBar').querySelectorAll('[data-rs]').forEach(x => x.classList.toggle('sel', x === b)); });
-  $('#replayBar').querySelectorAll('.clips button').forEach(b => b.onclick = () => setReplayClip(+b.dataset.k));
+  $('#replayBar').querySelectorAll('.clips button').forEach(b => b.onclick = () => go(+b.dataset.k));
   $('#btnRpClose').onclick = stopReplay;
 }
 function stopReplay() {
-  if (!R.rp) return; R.rp.active = false; R.rp = null;
-  $('#race').classList.remove('replaying'); showScreen('podium');
+  if (!R.rp) return; const wasReel = R.rp.reel; R.rp.active = false; R.rp = null;
+  $('#race').classList.remove('replaying');
+  if (wasReel) { startFinale(); finaleEnd(); return; }   // シーズンのハイライトを見終えたら、結果発表の最後の画面へ戻る
+  showScreen('podium');
   if (window.THREE && R._top) { try { V3.podium($('#podiumCanvas'), R._top, R.c); } catch (e) { podiumAnim(R._top); } }
 }
 function replayLoop(now) {
   const rp = R && R.rp; if (!rp || !rp.active) return;
   const dt = Math.min(0.1, (now - rp.last) / 1000); rp.last = now;
+  if (rp.loading) { requestAnimationFrame(replayLoop); return; }
   const c = rp.clips[rp.i];
-  if (!rp.paused) { rp.t += dt * rp.speed; if (rp.t > c.end) { if (rp.i < rp.clips.length - 1) setReplayClip(rp.i + 1); else { rp.t = c.end; rp.paused = true; $('#btnRpPause').textContent = '▶'; } } }
+  if (!rp.paused) { rp.t += dt * rp.speed; if (rp.t > c.end) { if (rp.i < rp.clips.length - 1) (rp.reel ? setReelClip : setReplayClip)(rp.i + 1); else { rp.t = c.end; rp.paused = true; $('#btnRpPause').textContent = '▶'; } } }
   applySnap(rp.t); drawRace(); updateUI();
   requestAnimationFrame(replayLoop);
 }
@@ -1227,15 +1243,19 @@ function showPodium(res, classified) {
   showScreen('podium');
   const top = classified.slice(0, 3);
   const meCodes = R.cars.filter(c => c.player).map(c => c.d.code);
-  $('#resultTable').innerHTML = `<h2 style="margin:6px 0">${R.c.name} 結果　<small style="color:#888">天候: ${R.wx.year}年</small></h2>
+  const nc = R.newClinch || {}, goldBanner = (nc.drv ? `<div class="gold goldbig">👑 ${nc.drv.name} がドライバーズ・ワールドチャンピオンを決めた！</div>` : '') + (nc.con ? `<div class="gold goldbig">👑 ${nc.con.name} がコンストラクターズ・チャンピオンを決めた！</div>` : '');
+  $('#resultTable').innerHTML = goldBanner + `<h2 style="margin:6px 0">${R.c.name} 結果　<small style="color:#888">天候: ${R.wx.year}年</small></h2>
     <table><tr><th>POS</th><th>ドライバー</th><th>チーム</th><th>タイム/差</th><th>ストップ</th><th class="num">PTS</th></tr>
     ${res.map(c => {
       const pos = c.out ? 'DNF' : c.dsq ? 'DSQ' : c.pos;
       const gap = c.out ? c.reason : c.dsq ? 'コンパウンド義務違反' : c.pos === 1 ? fmtT(c.finishTime) : (c.lap < R.c.laps ? `+${R.c.laps - c.lap}L` : '+' + (c.finishTime - classified[0].finishTime).toFixed(3));
       return `<tr class="${meCodes.includes(c.d.code) ? 'me' : ''}"><td>${pos}</td><td>${c.d.name}</td><td><span style="color:${c.team.color}">■</span> ${c.team.name}</td><td>${gap}</td><td>${c.stops}</td><td class="num">${c.pts || 0}</td></tr>`;
     }).join('')}</table>`;
-  $('#btnNext').onclick = () => { setup.circuit = CIRCUITS[roundIdx % CIRCUITS.length]; prefs.circuit = setup.circuit.id; savePrefs(); showScreen('setup'); renderSetup(); };
+  const seasonOver = roundIdx >= CIRCUITS.length;
+  $('#btnNext').textContent = seasonOver ? '🏆 シーズン結果発表へ' : '次のグランプリへ ▶';
+  $('#btnNext').onclick = () => { if (roundIdx >= CIRCUITS.length) startFinale(); else { showScreen('setup'); renderSetup(); } };
   $('#btnToStandings').onclick = openStandings;
+  saveSeasonClips();
   $('#btnReplay').onclick = startReplay;
   $('#btnReplay').style.display = R.is3d && R.snaps.length > 10 ? '' : 'none';
   let ok3d = false;
@@ -1304,27 +1324,234 @@ function podiumAnim(top) {
 // =============================================================
 //  ランキング
 // =============================================================
+// ---- チャンピオン確定の判定：残りレースで逆転できない点差になったら確定（金表示）----
+// 残りレースの最大獲得点：ドライバー 25点 / コンストラクターズ 25+18=43点
+function clinchInfo() {
+  const remaining = CIRCUITS.length - roundIdx;
+  const drv = [...ALL_DRIVERS].sort((a, b) => (champ[b.code] || 0) - (champ[a.code] || 0));
+  const tm = TEAMS.map(t => ({ t, p: t.drivers.reduce((s, d) => s + (champ[d.code] || 0), 0) })).sort((a, b) => b.p - a.p);
+  const dLead = champ[drv[0].code] || 0, dSec = champ[drv[1].code] || 0, tLead = tm[0].p, tSec = tm[1].p;
+  return { remaining, drv: drv[0], con: tm[0].t, drvClinched: roundIdx > 0 && dLead - dSec > remaining * 25, conClinched: roundIdx > 0 && tLead - tSec > remaining * 43, dLead, tLead };
+}
+function renderClinchBar() {
+  const ci = clinchInfo(), bar = $('#clinchBar'); let h = '';
+  if (ci.drvClinched) h += `<div class="gold">👑 ドライバーズ・ワールドチャンピオン確定　<b>${ci.drv.name}</b>（${ci.drv.team.name}）</div>`;
+  if (ci.conClinched) h += `<div class="gold">👑 コンストラクターズ・チャンピオン確定　<b>${ci.con.name}</b></div>`;
+  bar.innerHTML = h;
+}
+
 function openStandings() {
   $('#standingsModal').classList.remove('hidden');
   renderStandings('drv');
 }
 function renderStandings(tab) {
   document.querySelectorAll('.tabs [data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  const me = setup.team;
+  const me = setup.team, ci = clinchInfo();
+  const note = (on, txt) => on ? `<div class="gold goldnote">👑 ${txt}</div>` : '';
   if (tab === 'drv') {
     const rows = [...ALL_DRIVERS].sort((a, b) => (champ[b.code] || 0) - (champ[a.code] || 0));
-    $('#standingsBody').innerHTML = `<table><tr><th>#</th><th>ドライバー</th><th>チーム</th><th class="num">PTS</th></tr>${rows.map((d, i) => `<tr class="${d.team === me ? 'me' : ''}"><td>${i + 1}</td><td>${d.name}</td><td><span style="color:${d.team.color}">■</span> ${d.team.name}</td><td class="num">${champ[d.code] || 0}</td></tr>`).join('')}</table>`;
+    $('#standingsBody').innerHTML = note(ci.drvClinched, `ワールドチャンピオン確定：${rows[0].name}`) + `<table><tr><th>#</th><th>ドライバー</th><th>チーム</th><th class="num">PTS</th></tr>${rows.map((d, i) => `<tr class="${d.team === me ? 'me' : ''} ${i === 0 && ci.drvClinched ? 'goldrow' : ''}"><td>${i === 0 && ci.drvClinched ? '👑' : i + 1}</td><td>${d.name}</td><td><span style="color:${d.team.color}">■</span> ${d.team.name}</td><td class="num">${champ[d.code] || 0}</td></tr>`).join('')}</table>`;
   } else {
     const rows = TEAMS.map(t => ({ t, p: t.drivers.reduce((s, d) => s + (champ[d.code] || 0), 0) })).sort((a, b) => b.p - a.p);
-    $('#standingsBody').innerHTML = `<table><tr><th>#</th><th>チーム</th><th class="num">PTS</th></tr>${rows.map((r, i) => `<tr class="${r.t === me ? 'me' : ''}"><td>${i + 1}</td><td><span style="color:${r.t.color}">■</span> ${r.t.name}</td><td class="num">${r.p}</td></tr>`).join('')}</table>`;
+    $('#standingsBody').innerHTML = note(ci.conClinched, `コンストラクターズ・チャンピオン確定：${rows[0].t.name}`) + `<table><tr><th>#</th><th>チーム</th><th class="num">PTS</th></tr>${rows.map((r, i) => `<tr class="${r.t === me ? 'me' : ''} ${i === 0 && ci.conClinched ? 'goldrow' : ''}"><td>${i === 0 && ci.conClinched ? '👑' : i + 1}</td><td><span style="color:${r.t.color}">■</span> ${r.t.name}</td><td class="num">${r.p}</td></tr>`).join('')}</table>`;
   }
 }
 document.querySelectorAll('.tabs [data-tab]').forEach(b => b.onclick = () => renderStandings(b.dataset.tab));
 $('#closeStandings').onclick = () => $('#standingsModal').classList.add('hidden');
 $('#btnStandings').onclick = openStandings;
-$('#btnReset').onclick = () => { const b = $('#btnReset'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'もう一度タップでリセット'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'シーズンをリセット'; }, 3000); return; } delete b.dataset.armed; b.textContent = 'シーズンをリセット'; { champ = zeroPoints(); roundIdx = 0; store.set('champ26b', champ); store.set('round', 0); computePace(); setup.circuit = CIRCUITS[0]; renderSetup(); } };
+$('#btnReset').onclick = () => { const b = $('#btnReset'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'もう一度タップでリセット'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'シーズンをリセット'; }, 3000); return; } delete b.dataset.armed; b.textContent = 'シーズンをリセット'; { champ = zeroPoints(); roundIdx = 0; seasonLog = []; clinched = { drv: null, con: null }; store.set('season26', seasonLog); store.set('clinch26', clinched); if (typeof clearSeasonClips === 'function') clearSeasonClips(); store.set('champ26b', champ); store.set('round', 0); computePace(); setup.circuit = CIRCUITS[0]; renderSetup(); } };
 $('#btnStart').onclick = startRace;
+$('#btnFinSkip').onclick = () => { if (FIN) finaleEnd(); };
+$('#btnFinSound').onclick = () => { finMuted = !finMuted; $('#btnFinSound').textContent = finMuted ? '🔇' : '🔊'; };
+$('#btnFinReel').onclick = startSeasonReel;
+$('#btnFinAgain').onclick = () => { startFinale(); };
+$('#btnFinNew').onclick = () => { const b = $('#btnFinNew'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'もう一度タップで新シーズン開始'; setTimeout(() => { delete b.dataset.armed; b.textContent = '🏁 新しいシーズンを始める'; }, 3000); return; } delete b.dataset.armed; b.textContent = '🏁 新しいシーズンを始める'; finaleStop(); champ = zeroPoints(); roundIdx = 0; seasonLog = []; clinched = { drv: null, con: null }; store.set('season26', seasonLog); store.set('clinch26', clinched); store.set('champ26b', champ); store.set('round', 0); clearSeasonClips(); computePace(); window._reelKey = null; showScreen('setup'); renderSetup(); };
+
+
+// =============================================================
+//  シーズンのハイライト保存（全レースの名場面 → 最後に10個選んで再生）
+// =============================================================
+const hlMem = [];
+function idb() { return new Promise((res, rej) => { try { const rq = indexedDB.open('pw26hl', 1); rq.onupgradeneeded = () => rq.result.createObjectStore('clips', { keyPath: 'key' }); rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); } catch (e) { rej(e); } }); }
+async function putClips(recs) { try { const db = await idb(); const tx = db.transaction('clips', 'readwrite'); recs.forEach(r => tx.objectStore('clips').put(r)); } catch (e) {} }
+async function getAllClips() { try { const db = await idb(); return await new Promise(res => { const rq = db.transaction('clips').objectStore('clips').getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => res([]); }); } catch (e) { return []; } }
+function clearSeasonClips() { hlMem.length = 0; idb().then(db => db.transaction('clips', 'readwrite').objectStore('clips').clear()).catch(() => {}); }
+function saveSeasonClips() {
+  if (!R || !R.is3d || !R.snaps || R.snaps.length < 10) return;
+  const clips = buildHighlights().sort((a, b) => b.score - a.score).slice(0, 3);
+  const outs = R.cars.map((c, i) => c.out ? { i, outAt: c.outAt, crashFrac: c.crashFrac, crashSide: c.crashSide, reason: c.reason, crashDesc: c.crashDesc } : null).filter(Boolean);
+  const recs = clips.map((c, k) => ({ key: `${roundIdx}-${k}`, round: roundIdx, circuit: R.c.id, team: setup.team.id, wx: R.wx, score: c.score, type: c.type, title: c.title, lap: c.lap, codes: c.codes, start: c.start, end: c.end, outs, snaps: R.snaps.filter(a => a[0] >= c.start - 0.5 && a[0] <= c.end + 0.5) }));
+  recs.forEach(r => { const i = hlMem.findIndex(x => x.key === r.key); if (i >= 0) hlMem[i] = r; else hlMem.push(r); });
+  putClips(recs);
+}
+function selectReel(all) {
+  const chosen = [], perRace = {}, typeCount = {};
+  while (chosen.length < 10) {
+    let best = null, bs = -1e9;
+    for (const c of all) { if (chosen.includes(c) || (perRace[c.round] || 0) >= 2) continue; const sc = c.score - (typeCount[c.type] || 0) * 1.3 + (c.round === CIRCUITS.length ? 2 : 0) + Math.random() * 0.8; if (sc > bs) { bs = sc; best = c; } }
+    if (!best) break; chosen.push(best); perRace[best.round] = (perRace[best.round] || 0) + 1; typeCount[best.type] = (typeCount[best.type] || 0) + 1;
+  }
+  return chosen.sort((a, b) => a.round - b.round);
+}
+async function startSeasonReel() {
+  const all = hlMem.length ? [...hlMem] : await getAllClips();
+  const clips = selectReel(all);
+  if (!clips.length || !window.THREE) { $('#finaleMsg').textContent = '保存されたハイライトがありません（3D表示が必要です）'; return; }
+  finaleStop();
+  const rp = { clips, i: 0, speed: 1, paused: false, t: 0, active: true, last: performance.now(), reel: true, loading: true };
+  showLoading(`シーズンのハイライト 1/${clips.length} を読み込み中…`);
+  setTimeout(() => { loadReelClip(rp, 0); hideLoading(); requestAnimationFrame(replayLoop); }, 80);
+}
+function showLoading(t) { $('#reelLoading').textContent = t; $('#reelLoading').style.display = 'flex'; }
+function hideLoading() { $('#reelLoading').style.display = 'none'; }
+function loadReelClip(rp, i) {
+  const c = rp.clips[i]; rp.i = i;
+  const prev = window._reelKey;
+  if (!R || prev !== c.round || R.c.id !== c.circuit) {
+    setup.circuit = CIRCUITS.find(x => x.id === c.circuit); setup.team = TEAMS.find(t => t.id === c.team) || setup.team; setup.weather = c.wx;
+    startRace(); R.finished = true; R.paused = true; window._reelKey = c.round;
+  }
+  R.rp = rp; $('#race').classList.add('replaying'); showScreen('race'); V3.resize(); resizeCanvas(); R._mmKey = null;
+  R.cars.forEach(car => { car.out = false; car.bat = null; car.def = null; car.armed = false; car.finished = false; car._wreck && (car._wreck.grp.visible = false); });
+  (c.outs || []).forEach(o => { const car = R.cars[o.i]; if (car) { car.outAt = o.outAt; car.crashFrac = o.crashFrac; car.crashSide = o.crashSide; car.reason = o.reason; car.crashDesc = o.crashDesc; } });
+  R.snaps = c.snaps; R.events = []; rp.t = c.start; rp.paused = false; rp.loading = false;
+  const code = c.codes && c.codes[0]; V3.setMode('tv'); setFocus(code ? 'code:' + code : 'leader');
+  renderReplayBar();
+  $('#replayTitle').innerHTML = `<small>シーズンのハイライト ${i + 1}/${rp.clips.length}　第${c.round}戦 ${CIRCUITS.find(x => x.id === c.circuit).name}　L${c.lap}</small><b>${c.title}</b>`;
+}
+function setReelClip(i) {
+  const rp = R.rp; if (!rp) return; rp.loading = true; rp.paused = true;
+  showLoading(`シーズンのハイライト ${i + 1}/${rp.clips.length} を読み込み中…`);
+  setTimeout(() => { loadReelClip(rp, i); hideLoading(); }, 60);
+}
+
+// =============================================================
+//  シーズン結果発表（第23戦のあと）：超豪華な結果発表ムービー
+// =============================================================
+let FIN = null, finAudio = null, finMuted = false;
+function finaleData() {
+  const drv = [...ALL_DRIVERS].sort((a, b) => (champ[b.code] || 0) - (champ[a.code] || 0));
+  const tm = TEAMS.map(t => ({ t, p: t.drivers.reduce((s, d) => s + (champ[d.code] || 0), 0) })).sort((a, b) => b.p - a.p);
+  const wins = {}, podiums = {};
+  const races = seasonLog.map(l => { const w = l.results.find(r => r.pos === 1), team = TEAMS.find(t => t.id === l.team);
+    l.results.forEach(r => { if (r.pos === 1) wins[r.code] = (wins[r.code] || 0) + 1; if (r.pos && r.pos <= 3) podiums[r.code] = (podiums[r.code] || 0) + 1; });
+    const mine = l.results.filter(r => team && team.drivers.some(d => d.code === r.code));
+    const best = mine.filter(r => r.pos).sort((a, b) => a.pos - b.pos)[0];
+    return { round: l.round, name: l.name, winner: w ? ALL_DRIVERS.find(d => d.code === w.code) : null, best: best ? best.pos : null, mineOut: mine.filter(r => r.out).length }; });
+  const me = setup.team, mineStats = { pts: 0, wins: 0, podiums: 0, dnf: 0, bestPos: 99, points: 0 };
+  seasonLog.forEach(l => { const team = TEAMS.find(t => t.id === l.team); if (!team) return; l.results.filter(r => team.drivers.some(d => d.code === r.code)).forEach(r => { mineStats.pts += r.pts; if (r.pos === 1) mineStats.wins++; if (r.pos && r.pos <= 3) mineStats.podiums++; if (r.out) mineStats.dnf++; if (r.pos && r.pos < mineStats.bestPos) mineStats.bestPos = r.pos; if (r.pts > 0) mineStats.points++; }); });
+  const myTeamRank = tm.findIndex(x => x.t === me) + 1, passes = seasonLog.reduce((s, l) => s + (l.passes || 0), 0), lockups = seasonLog.reduce((s, l) => s + (l.lockups || 0), 0), scs = seasonLog.reduce((s, l) => s + (l.scs || 0), 0);
+  return { drv, tm, wins, podiums, races, me, mineStats, myTeamRank, passes, lockups, scs };
+}
+const T_TITLE = 4.5, T_RECAP = 20, T_CON = 14, T_DRV = 22, T_ME = 12;
+function startFinale() {
+  showScreen('finale'); $('#finaleEnd').classList.add('hidden'); $('#finaleMsg').textContent = '';
+  FIN = { data: finaleData(), t: 0, last: performance.now(), parts: [], active: true, ended: false, fw: [] };
+  const cv = $('#finaleCanvas'), dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.floor(cv.clientWidth * dpr); cv.height = Math.floor(cv.clientHeight * dpr); FIN.dpr = dpr;
+  finaleSound('start');
+  requestAnimationFrame(finaleFrame);
+}
+function finaleStop() { if (FIN) FIN.active = false; }
+function finaleEnd() { FIN.t = T_TITLE + T_RECAP + T_CON + T_DRV + T_ME + 0.1; }
+function finaleSound(kind) {
+  if (finMuted) return;
+  try {
+    finAudio = finAudio || new (window.AudioContext || window.webkitAudioContext)();
+    const ac = finAudio, now = ac.currentTime, note = (f, t0, d, vol, type) => { const o = ac.createOscillator(), g = ac.createGain(); o.type = type || 'sawtooth'; o.frequency.value = f; o.connect(g); g.connect(ac.destination); g.gain.setValueAtTime(0.0001, now + t0); g.gain.exponentialRampToValueAtTime(vol, now + t0 + 0.05); g.gain.exponentialRampToValueAtTime(0.0001, now + t0 + d); o.start(now + t0); o.stop(now + t0 + d + 0.05); };
+    if (kind === 'start') { [[261.6, 0], [329.6, 0.25], [392, 0.5], [523.3, 0.75]].forEach(([f, t]) => note(f, t, 1.4, 0.06)); [130.8, 196].forEach(f => note(f, 0, 3, 0.05, 'triangle')); }
+    else if (kind === 'reveal') { [523.3, 659.3, 784, 1046.5].forEach((f, i) => note(f, i * 0.12, 1.8, 0.07)); [261.6, 392].forEach(f => note(f, 0, 2.4, 0.06, 'triangle')); }
+    else if (kind === 'tick') note(880, 0, 0.18, 0.03, 'square');
+  } catch (e) {}
+}
+function rr(x, a, b, c, d, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + c, b, a + c, b + d, r); x.arcTo(a + c, b + d, a, b + d, r); x.arcTo(a, b + d, a, b, r); x.arcTo(a, b, a + c, b, r); x.closePath(); }
+function goldGrad(x, a, b, c, d) { const g = x.createLinearGradient(a, b, c, d); g.addColorStop(0, '#8a5a00'); g.addColorStop(0.3, '#ffd75a'); g.addColorStop(0.5, '#fff6c8'); g.addColorStop(0.7, '#ffd75a'); g.addColorStop(1, '#8a5a00'); return g; }
+function goldText(x, txt, cx, cy, size, sweep) { x.save(); x.font = `900 ${size}px "Hiragino Sans","Noto Sans JP",system-ui,sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; const w = x.measureText(txt).width; const g = x.createLinearGradient(cx - w / 2, 0, cx + w / 2, 0); const p = Math.min(1, Math.max(0, ((sweep % 1) + 1) % 1)); g.addColorStop(0, '#9a6a00'); g.addColorStop(Math.max(0, p - 0.15), '#ffd75a'); g.addColorStop(p, '#ffffff'); g.addColorStop(Math.min(1, p + 0.15), '#ffd75a'); g.addColorStop(1, '#9a6a00'); x.shadowColor = 'rgba(255,200,60,.8)'; x.shadowBlur = size * 0.4; x.fillStyle = g; x.fillText(txt, cx, cy); x.restore(); }
+function finaleFrame(now) {
+  if (!FIN || !FIN.active) return;
+  const dt = Math.min(0.1, (now - FIN.last) / 1000); FIN.last = now; FIN.t += dt;
+  const cv = $('#finaleCanvas'), x = cv.getContext('2d'), W = cv.width, H = cv.height, d = FIN.data, t = FIN.t, u = Math.min(W, H * 0.62) / 390;
+  // 背景：深い群青〜黒に、金色の光の筋
+  const bg = x.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#0b0b1c'); bg.addColorStop(0.55, '#150f2a'); bg.addColorStop(1, '#05050c'); x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  x.save(); x.globalCompositeOperation = 'lighter'; for (let k = 0; k < 7; k++) { const a = t * 0.12 + k * 0.9, g = x.createLinearGradient(W / 2, H * 0.1, W / 2 + Math.cos(a) * W, H * 0.1 + Math.sin(a) * H); g.addColorStop(0, 'rgba(255,205,90,.10)'); g.addColorStop(1, 'rgba(255,205,90,0)'); x.fillStyle = g; x.beginPath(); x.moveTo(W / 2, H * 0.1); x.lineTo(W / 2 + Math.cos(a - 0.06) * W * 1.5, H * 0.1 + Math.sin(a - 0.06) * H * 1.5); x.lineTo(W / 2 + Math.cos(a + 0.06) * W * 1.5, H * 0.1 + Math.sin(a + 0.06) * H * 1.5); x.fill(); } x.restore();
+  // 金の粒子
+  if (Math.random() < 0.6) FIN.parts.push({ x: Math.random() * W, y: H + 10, vx: (Math.random() - 0.5) * 20 * u, vy: -(30 + Math.random() * 60) * u, life: 4, s: (1 + Math.random() * 2.5) * u });
+  FIN.parts = FIN.parts.filter(p => (p.life -= dt) > 0); x.fillStyle = 'rgba(255,215,110,.7)'; FIN.parts.forEach(p => { p.x += p.vx * dt; p.y += p.vy * dt; x.globalAlpha = Math.min(1, p.life / 2); x.beginPath(); x.arc(p.x, p.y, p.s, 0, 7); x.fill(); }); x.globalAlpha = 1;
+  // 花火
+  FIN.fw = FIN.fw.filter(f => (f.life -= dt) > 0); FIN.fw.forEach(f => { f.p.forEach(q => { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 60 * u * dt; x.globalAlpha = Math.max(0, f.life / f.max); x.fillStyle = f.col; x.beginPath(); x.arc(q.x, q.y, 2.4 * u, 0, 7); x.fill(); }); }); x.globalAlpha = 1;
+  const burst = (cx, cy, col) => { const p = []; for (let i = 0; i < 46; i++) { const a = Math.random() * 6.28, v = (60 + Math.random() * 120) * u; p.push({ x: cx, y: cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v }); } FIN.fw.push({ p, life: 1.8, max: 1.8, col }); };
+  const sec = t < T_TITLE ? 0 : t < T_TITLE + T_RECAP ? 1 : t < T_TITLE + T_RECAP + T_CON ? 2 : t < T_TITLE + T_RECAP + T_CON + T_DRV ? 3 : t < T_TITLE + T_RECAP + T_CON + T_DRV + T_ME ? 4 : 5;
+  const st = [0, T_TITLE, T_TITLE + T_RECAP, T_TITLE + T_RECAP + T_CON, T_TITLE + T_RECAP + T_CON + T_DRV, T_TITLE + T_RECAP + T_CON + T_DRV + T_ME][sec], lt = t - st;
+  if (FIN.sec !== sec) { FIN.sec = sec; FIN.fired = {}; if (sec >= 2 && sec <= 3) finaleSound('start'); }
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  const pad = 16 * u, fs = k => Math.round(k * u);
+  if (sec === 0) {
+    const a = Math.min(1, lt / 1.2); x.globalAlpha = a;
+    goldText(x, '2026', W / 2, H * 0.34, fs(96), lt * 0.4); goldText(x, 'FORMULA 1 SEASON', W / 2, H * 0.46, fs(30), lt * 0.4 + 0.3);
+    x.fillStyle = '#fff'; x.font = `700 ${fs(15)}px system-ui,sans-serif`; x.fillText('PIT WALL 26 ・ 全 23 戦の記録', W / 2, H * 0.55); x.globalAlpha = 1;
+    if (lt > 0.5 && !FIN.fired.t) { FIN.fired.t = 1; burst(W * 0.3, H * 0.3, '#ffd75a'); burst(W * 0.7, H * 0.28, '#fff0b0'); }
+  } else if (sec === 1) {
+    goldText(x, 'THE SEASON', W / 2, fs(66), fs(26), t * 0.3); x.fillStyle = '#cfc6a8'; x.font = `700 ${fs(12)}px system-ui,sans-serif`; x.fillText('全23戦の優勝者と、自チームの成績', W / 2, fs(92));
+    const row = fs(46), n = d.races.length, total = row * n, y0 = H * 0.18 + (1 - Math.min(1, lt / (T_RECAP - 1.5))) * (H * 0.82), scroll = Math.min(1, lt / (T_RECAP - 1)) * (total + H * 0.2);
+    x.save(); x.beginPath(); x.rect(0, H * 0.17, W, H * 0.83); x.clip();
+    d.races.forEach((r, i) => { const y = H * 0.95 - scroll + i * row; if (y < H * 0.15 || y > H + row) return; const al = Math.min(1, (y - H * 0.15) / (row * 2), (H - y) / (row * 1.5) + 0.6);
+      x.globalAlpha = Math.max(0, Math.min(1, al)); rr(x, pad, y - row * 0.42, W - pad * 2, row * 0.84, fs(8)); x.fillStyle = 'rgba(255,255,255,.07)'; x.fill();
+      x.fillStyle = '#ffd75a'; x.font = `900 ${fs(13)}px system-ui,sans-serif`; x.textAlign = 'left'; x.fillText('R' + r.round, pad + fs(10), y);
+      x.fillStyle = '#fff'; x.font = `700 ${fs(14)}px "Hiragino Sans","Noto Sans JP",sans-serif`; x.fillText(r.name.replace('グランプリ', ''), pad + fs(46), y - fs(7));
+      if (r.winner) { x.fillStyle = r.winner.team.color; x.fillRect(pad + fs(46), y + fs(5), fs(4), fs(14)); x.fillStyle = '#e8e2cc'; x.font = `600 ${fs(12)}px system-ui,sans-serif`; x.fillText('優勝 ' + r.winner.name, pad + fs(56), y + fs(12)); }
+      x.textAlign = 'right'; x.fillStyle = r.best && r.best <= 3 ? '#ffd75a' : '#bdb7a0'; x.font = `800 ${fs(14)}px system-ui,sans-serif`; x.fillText(r.best ? '自 P' + r.best : '自 DNF', W - pad - fs(10), y); x.textAlign = 'center'; x.globalAlpha = 1; });
+    x.restore();
+  } else if (sec === 2) {
+    goldText(x, 'CONSTRUCTORS', W / 2, fs(66), fs(28), t * 0.3); x.fillStyle = '#cfc6a8'; x.font = `700 ${fs(12)}px system-ui,sans-serif`; x.fillText('コンストラクターズ・チャンピオンシップ', W / 2, fs(94));
+    const n = d.tm.length, step = 0.95, maxP = Math.max(1, d.tm[0].p), top = fs(120), rowH = Math.min(fs(46), (H - top - fs(40)) / n);
+    for (let k = 0; k < n; k++) { const idx = n - 1 - k, r = d.tm[idx], at = 0.6 + k * step, a = Math.max(0, Math.min(1, (lt - at) / 0.6)); if (a <= 0) continue; const y = top + idx * rowH, win = idx === 0 && lt > 0.6 + (n - 1) * step + 0.4;
+      x.globalAlpha = a; const slide = (1 - a) * W * 0.4;
+      rr(x, pad - slide, y, W - pad * 2, rowH * 0.84, fs(8)); x.fillStyle = win ? goldGrad(x, pad, y, W - pad, y + rowH) : 'rgba(255,255,255,.08)'; x.fill();
+      const bw = (W - pad * 2 - fs(120)) * (r.p / maxP) * a; x.fillStyle = win ? 'rgba(80,50,0,.25)' : r.t.color; x.globalAlpha = a * 0.85; x.fillRect(pad + fs(34) - slide, y + rowH * 0.62, Math.max(2, bw), rowH * 0.12); x.globalAlpha = a;
+      x.textAlign = 'left'; x.fillStyle = win ? '#2a1a00' : '#fff'; x.font = `900 ${fs(16)}px system-ui,sans-serif`; x.fillText(win ? '👑' : String(idx + 1), pad + fs(8) - slide, y + rowH * 0.4);
+      x.font = `800 ${fs(15)}px system-ui,sans-serif`; x.fillText(r.t.name, pad + fs(36) - slide, y + rowH * 0.34); x.textAlign = 'right'; x.fillText(Math.round(r.p * Math.min(1, (lt - at) / 0.9 + 0.2)) + ' pts', W - pad - fs(10) - slide, y + rowH * 0.34); x.textAlign = 'center'; x.globalAlpha = 1;
+      if (idx === 0 && win && !FIN.fired.c) { FIN.fired.c = 1; finaleSound('reveal'); burst(W * 0.25, H * 0.5, '#ffd75a'); burst(W * 0.75, H * 0.45, '#ffffff'); burst(W * 0.5, H * 0.3, '#ffd75a'); } }
+  } else if (sec === 3) {
+    const n = 10, step = 1.05, top = fs(120), rowH = Math.min(fs(40), (H * 0.62 - top) / n), champAt = 0.6 + n * step + 0.8;
+    if (lt < champAt + 0.5) {
+      goldText(x, 'DRIVERS', W / 2, fs(66), fs(28), t * 0.3); x.fillStyle = '#cfc6a8'; x.font = `700 ${fs(12)}px system-ui,sans-serif`; x.fillText('ドライバーズ・チャンピオンシップ TOP10', W / 2, fs(94));
+      for (let k = 0; k < n; k++) { const idx = n - 1 - k, r = d.drv[idx], at = 0.6 + k * step, a = Math.max(0, Math.min(1, (lt - at) / 0.5)); if (a <= 0) continue; const y = top + idx * rowH; x.globalAlpha = a * (lt > champAt ? Math.max(0, 1 - (lt - champAt) * 2) : 1); const slide = (1 - a) * W * 0.4;
+        rr(x, pad - slide, y, W - pad * 2, rowH * 0.86, fs(7)); x.fillStyle = 'rgba(255,255,255,.08)'; x.fill(); x.fillStyle = r.team.color; x.fillRect(pad - slide, y, fs(5), rowH * 0.86);
+        x.textAlign = 'left'; x.fillStyle = '#ffd75a'; x.font = `900 ${fs(14)}px system-ui,sans-serif`; x.fillText(String(idx + 1), pad + fs(14) - slide, y + rowH * 0.43); x.fillStyle = '#fff'; x.font = `800 ${fs(14)}px system-ui,sans-serif`; x.fillText(r.name, pad + fs(36) - slide, y + rowH * 0.43);
+        x.textAlign = 'right'; x.fillText((champ[r.code] || 0) + ' pts', W - pad - fs(10) - slide, y + rowH * 0.43); x.textAlign = 'center'; x.globalAlpha = 1; }
+    }
+    if (lt >= champAt) {
+      const cl = lt - champAt, ch = d.drv[0], a = Math.min(1, cl / 1.0); x.globalAlpha = a;
+      if (!FIN.fired.w) { FIN.fired.w = 1; finaleSound('reveal'); [0.2, 0.5, 0.8].forEach((p, i) => setTimeout(() => FIN.active && burst(W * p, H * (0.25 + 0.1 * (i % 2)), i % 2 ? '#ffffff' : '#ffd75a'), i * 350)); }
+      if (Math.random() < 0.08) burst(W * (0.15 + Math.random() * 0.7), H * (0.15 + Math.random() * 0.3), Math.random() < 0.5 ? '#ffd75a' : '#ff8ad6');
+      goldText(x, 'WORLD CHAMPION', W / 2, H * 0.14, fs(30), cl * 0.5);
+      // トロフィー
+      const tx = W / 2, ty = H * 0.34, ts = fs(1) * Math.min(1, 0.3 + cl * 0.7); x.save(); x.translate(tx, ty); x.scale(ts, ts); x.shadowColor = 'rgba(255,210,80,.9)'; x.shadowBlur = fs(30); x.fillStyle = goldGrad(x, -60, -80, 60, 60);
+      x.beginPath(); x.moveTo(-50, -70); x.lineTo(50, -70); x.bezierCurveTo(50, -10, 25, 20, 8, 28); x.lineTo(8, 52); x.lineTo(30, 62); x.lineTo(30, 80); x.lineTo(-30, 80); x.lineTo(-30, 62); x.lineTo(-8, 52); x.lineTo(-8, 28); x.bezierCurveTo(-25, 20, -50, -10, -50, -70); x.fill();
+      x.lineWidth = 9; x.strokeStyle = '#e8b830'; x.beginPath(); x.arc(-54, -38, 22, Math.PI * 0.5, Math.PI * 1.5); x.stroke(); x.beginPath(); x.arc(54, -38, 22, -Math.PI * 0.5, Math.PI * 0.5); x.stroke(); x.restore();
+      x.shadowBlur = 0; goldText(x, ch.name, W / 2, H * 0.58, fs(ch.name.length > 15 ? 28 : 32), cl * 0.5); x.fillStyle = ch.team.color; x.fillRect(W / 2 - fs(60), H * 0.635, fs(120), fs(4)); x.fillStyle = '#fff'; x.font = `800 ${fs(18)}px system-ui,sans-serif`; x.fillText(ch.team.name, W / 2, H * 0.67);
+      x.fillStyle = '#ffe9a0'; x.font = `700 ${fs(15)}px system-ui,sans-serif`; x.fillText(`${champ[ch.code] || 0} pts　　優勝 ${d.wins[ch.code] || 0} 回　　表彰台 ${d.podiums[ch.code] || 0} 回`, W / 2, H * 0.73);
+      const ct = d.tm[0]; x.fillStyle = '#cfc6a8'; x.font = `700 ${fs(12)}px system-ui,sans-serif`; x.fillText('コンストラクターズ・チャンピオン', W / 2, H * 0.80); goldText(x, ct.t.name, W / 2, H * 0.85, fs(22), cl * 0.5 + 0.4); x.globalAlpha = 1;
+    }
+  } else if (sec === 4 || sec === 5) {
+    const m = d.mineStats, a = Math.min(1, lt / 1.0);
+    if (sec === 4) {
+      x.globalAlpha = a; goldText(x, 'YOUR SEASON', W / 2, fs(56), fs(30), t * 0.3); x.fillStyle = d.me.color; x.fillRect(W / 2 - fs(70), fs(84), fs(140), fs(4)); x.fillStyle = '#fff'; x.font = `800 ${fs(20)}px system-ui,sans-serif`; x.fillText(d.me.name, W / 2, fs(112));
+      const items = [['コンストラクターズ順位', d.myTeamRank + ' 位'], ['獲得ポイント', m.pts + ' pts'], ['優勝', m.wins + ' 回'], ['表彰台', m.podiums + ' 回'], ['ポイント獲得', m.points + ' 回'], ['最高位', m.bestPos < 99 ? 'P' + m.bestPos : '—'], ['リタイア', m.dnf + ' 回'], ['シーズン全体：追い抜き', d.passes + ' 回'], ['ロックアップ', d.lockups + ' 回'], ['セーフティカー', d.scs + ' 回']];
+      const row = Math.min(fs(44), (H - fs(150) - fs(20)) / items.length);
+      items.forEach(([k, v], i) => { const at = 0.8 + i * 0.7, aa = Math.max(0, Math.min(1, (lt - at) / 0.5)); if (aa <= 0) return; const y = fs(150) + i * row; x.globalAlpha = aa; rr(x, pad, y, W - pad * 2, row * 0.84, fs(8)); x.fillStyle = 'rgba(255,255,255,.08)'; x.fill(); x.textAlign = 'left'; x.fillStyle = '#d8d2bc'; x.font = `700 ${fs(13)}px system-ui,sans-serif`; x.fillText(k, pad + fs(12), y + row * 0.42); x.textAlign = 'right'; x.fillStyle = '#ffd75a'; x.font = `900 ${fs(17)}px system-ui,sans-serif`; x.fillText(v, W - pad - fs(12), y + row * 0.42); x.textAlign = 'center'; x.globalAlpha = 1; });
+    } else {
+      const ch = d.drv[0]; if (Math.random() < 0.05) burst(W * (0.15 + Math.random() * 0.7), H * (0.12 + Math.random() * 0.25), '#ffd75a');
+      goldText(x, '2026 SEASON', W / 2, H * 0.14, fs(32), t * 0.3); x.fillStyle = '#cfc6a8'; x.font = `700 ${fs(13)}px system-ui,sans-serif`; x.fillText('ドライバーズ・チャンピオン', W / 2, H * 0.24); goldText(x, ch.name, W / 2, H * 0.31, fs(28), t * 0.3 + 0.2);
+      x.fillStyle = '#cfc6a8'; x.fillText('コンストラクターズ・チャンピオン', W / 2, H * 0.40); goldText(x, d.tm[0].t.name, W / 2, H * 0.47, fs(26), t * 0.3 + 0.5);
+      if (!FIN.ended) { FIN.ended = true; $('#finaleEnd').classList.remove('hidden'); }
+    }
+  }
+  if (sec < 5 && FIN.t > 1) { x.fillStyle = 'rgba(255,255,255,.16)'; x.fillRect(0, H - fs(3), W * (t / (T_TITLE + T_RECAP + T_CON + T_DRV + T_ME)), fs(3)); }
+  requestAnimationFrame(finaleFrame);
+}
 
 function showScreen(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id)); window.scrollTo(0, 0); }
 
 renderSetup();
+if (roundIdx >= CIRCUITS.length) { startFinale(); finaleEnd(); }   // シーズンが終わっている場合は結果発表画面から始める
