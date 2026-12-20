@@ -1,7 +1,9 @@
 // =============================================================
 //  プレイ時間の制限（自分用の歯止め）
 //   ・5分遊んだら、1時間は使えなくなる（休憩の案内ではなく、強制ロック）
-//   ・1日の合計は15分まで。使い切ったら翌日0:00までロック
+//   ・1日の合計は10分まで。使い切ったら翌日0:00までロック
+//   ・時間切れになっても、レース中は止めない。レースが終わって（結果・ハイライトを見終えて）
+//     セットアップ画面に戻る、または再読み込みした時点でロックする
 //  遊んだ時間は、この画面を開いて見えている間だけ数えます。保存先はこの端末のブラウザです。
 // =============================================================
 (function () {
@@ -9,7 +11,7 @@
   var cfg = window.__LIMIT_CFG || {};
   var SESSION_MS = cfg.session || 5 * 60 * 1000;   // 1回のプレイ上限
   var LOCK_MS = cfg.lock || 60 * 60 * 1000;        // ロック時間
-  var DAY_MS = cfg.day || 15 * 60 * 1000;          // 1日の上限
+  var DAY_MS = cfg.day || 10 * 60 * 1000;          // 1日の上限
   var KEY = 'pw26_limit_v1';
 
   var mem = null;
@@ -38,6 +40,15 @@
     } catch (e) {}
   }
 
+  // レース中（グリッド〜フィニッシュ、結果・ハイライト表示を含む）か
+  function inRace() {
+    try {
+      if (typeof R === 'undefined' || !R) return false;
+      var onRace = document.getElementById('race').classList.contains('active');
+      var onPodium = document.getElementById('podium').classList.contains('active');
+      return (onRace && !R.finished) || (R.finished && (onPodium || onRace));
+    } catch (e) { return false; }
+  }
   var last = Date.now();
   function tick() {
     var real = Date.now(), dt = Math.min(2000, Math.max(0, real - last)); last = real;
@@ -46,24 +57,26 @@
     if (st.day !== today) { st.day = today; st.used = 0; st.session = 0; if (st.lockKind === 'day') st.lockUntil = 0; }
     var locked = st.lockUntil > now;
     if (!locked && st.lockUntil) { st.lockUntil = 0; st.lockKind = ''; st.session = 0; }
-    if (!locked && document.visibilityState === 'visible') {
-      st.used += dt; st.session += dt;
-      if (st.used >= DAY_MS) { st.lockUntil = nextMidnight(now); st.lockKind = 'day'; }
-      else if (st.session >= SESSION_MS) { st.lockUntil = now + LOCK_MS; st.lockKind = 'hour'; st.session = 0; }
+    var pending = false;
+    if (!locked && document.visibilityState === 'visible') { st.used += dt; st.session += dt; }
+    if (!locked && (st.used >= DAY_MS || st.session >= SESSION_MS)) {
+      if (inRace()) pending = true;   // レース中は止めない。終わってからロック
+      else if (st.used >= DAY_MS) { st.lockUntil = nextMidnight(now); st.lockKind = 'day'; }
+      else { st.lockUntil = now + LOCK_MS; st.lockKind = 'hour'; st.session = 0; }
       locked = st.lockUntil > now;
     }
     save(st);
     if (locked) {
       var left = st.lockUntil - now;
       document.getElementById('lkTitle').textContent = st.lockKind === 'day' ? '今日はここまで' : '1時間お休み';
-      document.getElementById('lkMsg').textContent = st.lockKind === 'day' ? '今日の15分を使い切りました。明日の0:00から遊べます。' : '5分遊んだので、1時間は使えません。';
+      document.getElementById('lkMsg').textContent = st.lockKind === 'day' ? '今日の10分を使い切りました。明日の0:00から遊べます。' : '5分遊んだので、1時間は使えません。';
       document.getElementById('lkCd').textContent = 'あと ' + fmt(left);
       document.getElementById('lkSub').textContent = '解除：' + clock(st.lockUntil) + '　／　今日の残り：' + fmt(Math.max(0, DAY_MS - st.used));
       hud.textContent = '🔒 ロック中　あと ' + fmt(left);
     } else {
-      hud.textContent = '⏱ 今回 あと ' + fmt(SESSION_MS - st.session) + '　／　今日 あと ' + fmt(DAY_MS - st.used);
+      hud.textContent = pending ? '⏱ 時間切れ：このレースが終わるとロックします' : '⏱ 今回 あと ' + fmt(SESSION_MS - st.session) + '　／　今日 あと ' + fmt(DAY_MS - st.used);
     }
-    hud.classList.toggle('warn', !locked && (SESSION_MS - st.session < 60000));
+    hud.classList.toggle('warn', !locked && (pending || SESSION_MS - st.session < 60000));
     setLocked(locked);
   }
   tick(); setInterval(tick, 1000);
