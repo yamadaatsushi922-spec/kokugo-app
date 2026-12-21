@@ -13,7 +13,7 @@
   var LOCK_MS_DEFAULT = 60 * 60 * 1000;
   var DAY_MS = cfg.day || 20 * 60 * 1000;          // 1日の上限（10分×2回＝20分）
   var LOCK_MS = cfg.lock || LOCK_MS_DEFAULT;       // 1回遊んだあとのロック時間（1時間）
-  var KEY = 'pw26_limit_v1';
+  var KEY = 'pw26_limit_v2';   // v2：今日のロックをリセット（今日は、もう1回10分だけ遊べる状態から始める）
 
   var mem = null;
   function load() { try { var v = localStorage.getItem(KEY); if (v) return JSON.parse(v); } catch (e) {} return mem; }
@@ -23,7 +23,8 @@
   function fmt(ms) { var s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; var p = function (n) { return String(n).padStart(2, '0'); }; return (h ? h + ':' : '') + p(m) + ':' + p(x); }
   function clock(t) { var d = new Date(t); return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); }
 
-  var st = load() || { day: '', used: 0, session: 0, lockUntil: 0, lockKind: '', lastSeen: 0 };
+  // 初回（この版で初めて開いたとき）：今日の1回目は使い終わった扱いにして、残りは「もう1回10分」だけにする
+  var st = load() || { day: dayKey(Date.now()), used: Math.max(0, DAY_MS - SESSION_MS), session: 0, lockUntil: 0, lockKind: '', lastSeen: 0 };
   // 時計を戻して回避されないよう、最後に見た時刻より前には戻さない
   function nowEff() { var n = Date.now(); if (n < st.lastSeen) n = st.lastSeen; return n; }
 
