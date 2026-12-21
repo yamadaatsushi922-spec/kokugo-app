@@ -333,6 +333,7 @@ function startRace() {
   // ライツアウトの演出はなし：レース開始と同時にスタート。開始時の倍速は常に1倍（その後は自由に変更可）
   R.events = []; R.snaps = []; R._lastSnap = -9;
   R.phase = 'race';
+  planRealCrashes();
   assignReactions();
   { const sw = startWeather(R.wx); addLog(`${sw.icon} スタート時の天候：<b>${sw.label}</b>（路面 ${sw.road}）`); event(`${sw.icon} ${sw.label} / 路面 ${sw.road}`, '#2f7dff'); }
   rec('start', 'スタート', R.cars.slice(0, 3).map(c => c.d.code), 6);
@@ -577,7 +578,7 @@ function tick(dt) {
       if (Math.random() < lockupChance(car, extra)) doLockup(car, bk);
     }
     // クラッシュ・トラブルは、コース上のランダムな場所（ブレーキング・コーナー中心）で起きる
-    if (car.plan && car.dist >= car.plan.dist) { car.dist = car.plan.dist; const k = car.plan.kind; car.plan = null; retire(car, k); continue; }
+    if (car.plan && car.dist >= car.plan.dist) { car.dist = car.plan.dist; const k = car.plan.kind; car.crashKind = car.plan.ck; car.plan = null; retire(car, k); continue; }
     // エネルギー（自動デプロイ＆回生）
     if (car.ovMode) car.energy = Math.max(0, car.energy - dt * 3.0);
     else car.energy = Math.min(100, car.energy + dt * (car.mode === 'save' ? 0.9 : car.mode === 'push' ? 0.25 : 0.55));
@@ -644,7 +645,7 @@ function tick(dt) {
 }
 
 // クラッシュ頻度の調整値（1レースにクラッシュ1〜2台が目安。雨・弱いチーム・攻撃的なドライバーで増える）
-const CRASH_BASE = 0.42, CONTACT_RETIRE = 0.2;
+const CRASH_BASE = 0.42, CONTACT_RETIRE = 0;   // 接触は、ダメージのみ（リタイアは実際のクラッシュ台数の仕組みで決める）
 
 // ---- 仕掛け：スリップストリームで詰め、ブレーキングポイントでインサイドに飛び込む ----
 function startAttack(b, a, nb) {
@@ -715,17 +716,18 @@ function onLap(car) {
     if (R.sc && car.lap >= R.sc.until) endSC();
     if (car.lap === c.laps - 1) event('ファイナルラップ', '#fff');
     if (car.lap === c.laps - 10) checkCompoundRule();
+    while (R.crashQueue && R.crashQueue.length && R.crashQueue[0] <= car.lap) { R.crashQueue.shift(); fireRealCrash(); }
   }
   // トラブル・クラッシュ判定
   const mm = tyreMismatch(car);
   const pRel = car.team.reliability / c.laps * (1 + R.wet * 0.5);
-  let pCrash = (0.03 + (1 - car.d.cons) * 0.13) * CRASH_BASE / c.laps * car.team.crashMul * (1 + R.wet * 0.8) * (car.mode === 'push' ? 1.3 : 1) * (1 + (car.d.aggr - 0.6));
-  if (mm >= 2) pCrash *= 3 * mm;
-  if (car.wear > 92) pCrash *= 3;
-  if (R.sc) pCrash *= 0.1;
+  // クラッシュの基本頻度は「実際の2026年のクラッシュ」に合わせて、レース単位で決める（fireRealCrash）。
+  // ここは、路面に合わないタイヤで走り続ける・タイヤを使い切るといった「操作のミス」で起きる分だけ
+  let pCrash = 0;
+  if (mm >= 2 || car.wear > 92) { pCrash = (0.03 + (1 - car.d.cons) * 0.13) * CRASH_BASE / c.laps * (1 + R.wet * 0.8) * (mm >= 2 ? 3 * mm : 3); if (R.sc) pCrash *= 0.1; }
   // 当たりが出たら、この周の「どこか」で起きる（スタート/ゴールライン付近に集中しない）
   if (car.lap > 0 && !car.plan && Math.random() < pRel) car.plan = { kind: 'failure', dist: car.lap * R.L + rnd(0.05, 0.95) * R.L };
-  if (car.lap > 0 && !car.plan && Math.random() < pCrash) car.plan = { kind: 'crash', dist: car.lap * R.L + R.prof.pickCrashFrac() * R.L };
+  if (car.lap > 0 && !car.plan && pCrash > 0 && Math.random() < pCrash) car.plan = { kind: 'crash', dist: car.lap * R.L + R.prof.pickCrashFrac() * R.L, ck: 'accident' };
   if (car.plan && car.lap >= c.laps - 1 && car.plan.dist > c.laps * R.L) car.plan = null;
 
   // 戦略（AIのピット判断はピットレーン入口で行う）
@@ -776,7 +778,7 @@ function pitEnter(car) {
   const loss = c.pitLoss * (R.sc ? (R.sc.type === 'SC' ? 0.55 : 0.62) : 1);
   const lane = c.baseLap * 2 * PIT_F; // ピットレーン入口〜出口を走る時間（ロスはこれを除いた値）
   car.pitStationary = stationary; car.pitTotal = loss + stationary + lane; car.pitTimer = car.pitTotal;
-  car.newTyre = car.box; car.box = null; car.stops++; car.bat = null; car.def = null; car.lat = 0; car.plan = null; car.armed = false;
+  car.newTyre = car.box; car.box = null; car.stops++; car.bat = null; car.def = null; car.lat = 0; if (!(car.plan && car.plan.real)) car.plan = null; car.armed = false;
   car.dist = (car.lap + 1) * R.L - PIT_F * R.L; // ピットレーン入口
   if (car.player) {
     addLog(`🔧 <b>${car.d.code}</b> ピットイン → ${COMPOUNDS[car.newTyre].jp}`);
@@ -786,6 +788,7 @@ function pitEnter(car) {
 }
 function pitExit(car) {
   car.dist = (car.lap + 1) * R.L + PIT_F * R.L; car._pitCross = true; // ピットレーン出口（ゴールラインを通過）
+  if (car.plan && car.plan.dist < car.dist) car.plan.dist = car.dist + 150 + R.prof.pickCrashFrac() * R.L * 0.6; // 予定のクラッシュは、ピットアウト後のどこかで起こす
   car.tyre = car.newTyre; car.used.add(car.tyre); if (!isDry(car.tyre)) R.anyWet = true;
   car.wear = 0; car.age = 0; car.damage = 0; car.flat = 0; car._warned70 = car._warned85 = false; car.mismatchLaps = 0;
   car.curLT = lapTime(car) + (R.c.baseLap / 90) * 1.2; // アウトラップ
@@ -802,7 +805,7 @@ function collision(a, b) {
   const victim = Math.random() < 0.5 ? a : b;
   addLog(`💥 <b>${a.d.code}</b> と <b>${b.d.code}</b> が接触！`);
   rec('collision', `${a.d.code} と ${b.d.code} が接触`, [a.d.code, b.d.code], 9);
-  if (Math.random() < clamp(CONTACT_RETIRE * victim.team.crashMul, 0.1, 0.5)) retire(victim, 'crash');
+  if (CONTACT_RETIRE > 0 && Math.random() < CONTACT_RETIRE) retire(victim, 'crash');
   else { victim.damage = rnd(0.4, 1.4); if (!victim.player) victim.box = victim.tyre === 'S' ? 'M' : victim.tyre; if (victim.player) { radio(victim, 'フロントウイングが壊れた！', true); event(`${victim.d.code}: ダメージ`, '#e10600'); } }
 }
 
@@ -810,12 +813,12 @@ function retire(car, kind) {
   const fr = (((car.dist / R.L) % 1) + 1) % 1, g = R.prof.gAt(fr), braking = R.prof.inBrakeAt(fr);
   let desc;
   if (kind === 'crash') {
-    desc = braking ? pick(['ブレーキングで止まれずバリアへ', 'ロックアップしてバリアにヒット', 'ブレーキングで姿勢を崩しスピン'])
-      : Math.abs(g) > 0.4 ? pick(['コーナーで姿勢を崩しバリアにヒット', 'コーナー立ち上がりでスピン', '縁石に乗ってコントロールを失う'])
-      : pick(['高速区間でコントロールを失う', 'マシンがバウンスしてウォールにヒット', 'タイヤのパンクでコースオフ']);
-    if (R.wet > 0.3) desc = pick(['濡れた路面でスピン', 'アクアプレーニングでコースオフ', desc]);
+    const where = braking ? 'ブレーキング中に' : Math.abs(g) > 0.4 ? 'コーナーで' : '高速区間で';
+    const ck = car.crashKind || 'accident';
+    desc = ck === 'contact' ? where + 'ほかの車と接触してリタイア' : ck === 'contactdmg' ? where + '接触し、マシンのダメージでリタイア' : ck === 'spun' ? where + 'スピンしてコースオフ' : where + pick(['アクシデント（バリアにヒット）', 'アクシデント（コントロールを失う）']);
+    if (R.wet > 0.3 && ck !== 'contact' && ck !== 'contactdmg') desc = pick(['濡れた路面でスピン', 'アクアプレーニングでコースオフ', desc]);
   } else desc = pick(['パワーユニットのトラブル', 'ギアボックスのトラブル', 'ブレーキのトラブル', '油圧系のトラブル']);
-  car.out = true; car.outAt = R.time; car.crashDesc = desc; car.crashFrac = fr;
+  car.out = true; car.outAt = R.time; car.crashDesc = desc; car.crashFrac = fr; car.crashKind = car.plan && car.plan.ck || car.crashKind;
   car.crashSide = g !== 0 ? -Math.sign(g) : (Math.random() < 0.5 ? 1 : -1); // コーナーのアウト側に止まる
   car.reason = kind === 'crash' ? 'クラッシュ' : 'トラブル'; car.ovMode = false; car.armed = false; car.bat = null; car.def = null; car.plan = null;
   addLog(`${kind === 'crash' ? '💥' : '⚙️'} <b>${car.d.name}</b> ${desc}（L${car.lap}）→ リタイア`);
@@ -830,6 +833,29 @@ function retire(car, kind) {
 }
 
 // ---- ロックアップ：ブレーキングのタイミング・攻め方・路面・タイヤで決まる ----
+
+// ---- 実際の2026年のクラッシュ頻度に合わせた発生処理 ----
+// そのレース（第N戦）の本物のクラッシュ台数 N を、そのまま採用する。
+// いつ・誰が・どこで、は毎回ランダム（誰が、は本物のドライバー別クラッシュ回数で重み付け。原因の内訳も本物の割合）
+function planRealCrashes() {
+  const idx = CIRCUITS.indexOf(R.c);
+  let n = REAL_CRASHES_BY_ROUND[idx] ?? Math.round(29 / 23);
+  const rainStart = R.wx.rain.some(r => r.s <= 0.02 && r.i > 0.35);
+  if (rainStart && Math.random() < 0.5) n += 1;        // 雨のレースは少しだけ増やす
+  R.crashQueue = [];
+  for (let k = 0; k < n; k++) R.crashQueue.push(Math.random() < 0.28 ? 1 + Math.floor(Math.random() * 3) : 1 + Math.floor(Math.random() * Math.max(2, R.c.laps - 4)));   // 4分の1強はスタート直後（1〜3周目）
+  R.crashQueue.sort((a, b) => a - b);
+  R.crashPlanned = n;
+}
+function fireRealCrash() {
+  const cand = R.cars.filter(c => !c.out && !c.finished && c.pitTimer <= 0 && !c.plan && c.lap < R.c.laps - 1);
+  if (!cand.length) return;
+  const w = cand.map(c => (REAL_CRASH_BY_DRIVER[c.d.code] || 0) + 0.8);    // 本物のクラッシュ回数が多いドライバーほど選ばれやすい（0回でも少しは起きる）
+  let r = Math.random() * w.reduce((a, b) => a + b, 0), car = cand[0]; for (let i = 0; i < cand.length; i++) { r -= w[i]; if (r <= 0) { car = cand[i]; break; } }
+  const tot = REAL_CRASH_KINDS.reduce((a, [, v]) => a + v, 0); let x = Math.random() * tot, ck = 'accident'; for (const [k, v] of REAL_CRASH_KINDS) { x -= v; if (x <= 0) { ck = k; break; } }
+  car.plan = { kind: 'crash', dist: car.lap * R.L + R.prof.pickCrashFrac() * R.L, ck, real: true };
+}
+
 function lockupChance(car, extra = 1) {
   return (0.005 / Math.max(4, R.prof.nEv)) * (1 + (car.d.aggr - 0.5) * 1.2) * (1 + (1 - car.d.cons) * 2) * (1 + R.wet * 3) * (car.mode === 'push' ? 1.4 : car.mode === 'save' ? 0.7 : 1) * (car.wear > 70 ? 1.6 : 1) * extra;
 }

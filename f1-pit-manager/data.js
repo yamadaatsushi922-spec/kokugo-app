@@ -109,6 +109,15 @@ const REAL_GRIDS = {
   ABU: ["HAD", "ANT", "RUS", "VER", "PIA", "HAM", "NOR", "LEC", "LIN", "LAW", "GAS", "HUL", "COL", "BEA", "SAI", "BOR", "ALB", "OCO", "ALO", "STR", "BOT", "PER"],
 };
 
+
+// ===== 2026年の実際のクラッシュ（接触・事故・スピンによるリタイア。Wikipedia各レースの結果表から集計）=====
+// 第1〜23戦のクラッシュによるリタイア台数（合計29台＝1レース平均1.26台）。ゲームでは各レースでこの台数に合わせます
+const REAL_CRASHES_BY_ROUND = [0, 0, 1, 0, 0, 3, 0, 0, 0, 1, 0, 0, 1, 1, 5, 1, 7, 2, 3, 0, 2, 1, 1];
+// ドライバー別のクラッシュ（リタイア）回数。誰がクラッシュしやすいかの重みに使う
+const REAL_CRASH_BY_DRIVER = {"RUS": 2, "ANT": 0, "HAD": 0, "LEC": 2, "PIA": 1, "NOR": 1, "HAM": 0, "LAW": 0, "LIN": 4, "BOR": 1, "HUL": 0, "BEA": 3, "OCO": 0, "GAS": 1, "ALB": 2, "COL": 2, "ALO": 0, "PER": 2, "BOT": 4, "VER": 0, "SAI": 2, "STR": 2};
+// 原因の内訳（実際の件数）：接触10・接触によるダメージ9・アクシデント8・スピンオフ2（ほか1）
+const REAL_CRASH_KINDS = [['contact', 10], ['contactdmg', 9], ['accident', 8], ['spun', 2]];
+
 const W = (year, ...rain) => ({ year, rain: rain.map(r => ({ s: r[0], e: r[1], i: r[2] })) });
 
 const CIRCUITS = [
