@@ -1,7 +1,7 @@
 // =============================================================
 //  プレイ時間の制限（自分用の歯止め）
-//   ・5分遊んだら、1時間は使えなくなる（休憩の案内ではなく、強制ロック）
-//   ・1日の合計は10分まで。使い切ったら翌日0:00までロック
+//   ・1回のプレイは10分まで。10分遊んだら、1時間は使えなくなる
+//   ・1日に遊べるのは2回、合計20分まで。2回目を使い切ったら翌日0:00までロック
 //   ・時間切れになっても、レース中は止めない。レースが終わって（結果・ハイライトを見終えて）
 //     セットアップ画面に戻る、または再読み込みした時点でロックする
 //  遊んだ時間は、この画面を開いて見えている間だけ数えます。保存先はこの端末のブラウザです。
@@ -9,9 +9,10 @@
 (function () {
   'use strict';
   var cfg = window.__LIMIT_CFG || {};
-  var SESSION_MS = cfg.session || 5 * 60 * 1000;   // 1回のプレイ上限
-  var LOCK_MS = cfg.lock || 60 * 60 * 1000;        // ロック時間
-  var DAY_MS = cfg.day || 10 * 60 * 1000;          // 1日の上限
+  var SESSION_MS = cfg.session || 10 * 60 * 1000;  // 1回のプレイ上限（10分）
+  var LOCK_MS_DEFAULT = 60 * 60 * 1000;
+  var DAY_MS = cfg.day || 20 * 60 * 1000;          // 1日の上限（10分×2回＝20分）
+  var LOCK_MS = cfg.lock || LOCK_MS_DEFAULT;       // 1回遊んだあとのロック時間（1時間）
   var KEY = 'pw26_limit_v1';
 
   var mem = null;
@@ -69,7 +70,7 @@
     if (locked) {
       var left = st.lockUntil - now;
       document.getElementById('lkTitle').textContent = st.lockKind === 'day' ? '今日はここまで' : '1時間お休み';
-      document.getElementById('lkMsg').textContent = st.lockKind === 'day' ? '今日の10分を使い切りました。明日の0:00から遊べます。' : '5分遊んだので、1時間は使えません。';
+      document.getElementById('lkMsg').textContent = st.lockKind === 'day' ? '今日の20分（10分×2回）を使い切りました。明日の0:00から遊べます。' : '10分遊んだので、1時間は使えません。';
       document.getElementById('lkCd').textContent = 'あと ' + fmt(left);
       document.getElementById('lkSub').textContent = '解除：' + clock(st.lockUntil) + '　／　今日の残り：' + fmt(Math.max(0, DAY_MS - st.used));
       hud.textContent = '🔒 ロック中　あと ' + fmt(left);
