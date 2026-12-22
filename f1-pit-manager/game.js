@@ -218,6 +218,7 @@ function mix(a, b, t) { const pa = parseInt(a.slice(1), 16), pb = parseInt(b.sli
 // 選んだ選択肢（グランプリ・チーム・スタートタイヤ・オプション・倍速・カメラ）を保存して次回も復元
 const prefs = store.get('prefs', {});
 let seasonLog = store.get('season26', []);
+if (!Array.isArray(seasonLog)) seasonLog = [];   // 古い保存データ（記録の空きがある等）でも壊れないように、使う側で null を除く
 let clinched = store.get('clinch26', { drv: null, con: null });
 const savePrefs = () => store.set('prefs', prefs);
 const setup = {
@@ -1224,7 +1225,7 @@ function startReplay() {
   requestAnimationFrame(replayLoop);
 }
 function setReplayClip(i) {
-  const rp = R.rp, c = rp.clips[i]; rp.i = i; rp.t = c.start; rp.paused = false;
+  const rp = R.rp, c = rp.clips[i]; rp.i = i; rp.t = c.start; rp.paused = false; rp.endAt = null;
   const code = c.codes && c.codes[0]; V3.setMode('tv'); setFocus(code ? 'code:' + code : 'leader');
   document.querySelectorAll('#camBar [data-cam]').forEach(x => x.classList.toggle('sel', x.dataset.cam === 'tv'));
   $('#replayTitle').innerHTML = `<small>ハイライト ${i + 1}/${rp.clips.length}　L${c.lap}</small><b>${c.title}</b>`;
@@ -1256,8 +1257,9 @@ function replayLoop(now) {
   const rp = R && R.rp; if (!rp || !rp.active) return;
   const dt = Math.min(0.1, (now - rp.last) / 1000); rp.last = now;
   if (rp.loading) { requestAnimationFrame(replayLoop); return; }
+  if (rp.endAt && now >= rp.endAt) { stopReplay(); return; }
   const c = rp.clips[rp.i];
-  if (!rp.paused) { rp.t += dt * rp.speed; if (rp.t > c.end) { if (rp.i < rp.clips.length - 1) (rp.reel ? setReelClip : setReplayClip)(rp.i + 1); else { rp.t = c.end; rp.paused = true; $('#btnRpPause').textContent = '▶'; } } }
+  if (!rp.paused) { rp.t += dt * rp.speed; if (rp.t > c.end) { if (rp.i < rp.clips.length - 1) (rp.reel ? setReelClip : setReplayClip)(rp.i + 1); else { rp.t = c.end; rp.paused = true; $('#btnRpPause').textContent = '▶'; if (!rp.endAt) { rp.endAt = performance.now() + 3000; $('#replayTitle').insertAdjacentHTML('beforeend', '<small style="color:#ffd75a">▶ これで最後のシーンです。まもなく元の画面に戻ります</small>'); } } } }
   applySnap(rp.t); drawRace(); updateUI();
   requestAnimationFrame(replayLoop);
 }
@@ -1431,7 +1433,7 @@ async function startSeasonReel() {
 function showLoading(t) { $('#reelLoading').textContent = t; $('#reelLoading').style.display = 'flex'; }
 function hideLoading() { $('#reelLoading').style.display = 'none'; }
 function loadReelClip(rp, i) {
-  const c = rp.clips[i]; rp.i = i;
+  const c = rp.clips[i]; rp.i = i; rp.endAt = null;
   const prev = window._reelKey;
   if (!R || prev !== c.round || R.c.id !== c.circuit) {
     setup.circuit = CIRCUITS.find(x => x.id === c.circuit); setup.team = TEAMS.find(t => t.id === c.team) || setup.team; setup.weather = c.wx;
@@ -1458,28 +1460,35 @@ let FIN = null, finAudio = null, finMuted = false;
 function finaleData() {
   const drv = [...ALL_DRIVERS].sort((a, b) => (champ[b.code] || 0) - (champ[a.code] || 0));
   const tm = TEAMS.map(t => ({ t, p: t.drivers.reduce((s, d) => s + (champ[d.code] || 0), 0) })).sort((a, b) => b.p - a.p);
-  const wins = {}, podiums = {};
-  const races = seasonLog.map(l => { const w = l.results.find(r => r.pos === 1), team = TEAMS.find(t => t.id === l.team);
+  const wins = {}, podiums = {}, logs = seasonLog.filter(l => l && l.results);
+  const done = Math.min(CIRCUITS.length, Math.max(roundIdx, logs.length));
+  const races = []; for (let i = 0; i < done; i++) {
+    const l = seasonLog[i];
+    if (!l || !l.results) { races.push({ round: i + 1, name: CIRCUITS[i].name, winner: null, best: null, mineOut: 0 }); continue; }   // 記録がない（古い保存データ）レースは、結果なしで表示
+    const w = l.results.find(r => r.pos === 1), team = TEAMS.find(t => t.id === l.team);
     l.results.forEach(r => { if (r.pos === 1) wins[r.code] = (wins[r.code] || 0) + 1; if (r.pos && r.pos <= 3) podiums[r.code] = (podiums[r.code] || 0) + 1; });
     const mine = l.results.filter(r => team && team.drivers.some(d => d.code === r.code));
     const best = mine.filter(r => r.pos).sort((a, b) => a.pos - b.pos)[0];
-    return { round: l.round, name: l.name, winner: w ? ALL_DRIVERS.find(d => d.code === w.code) : null, best: best ? best.pos : null, mineOut: mine.filter(r => r.out).length }; });
+    races.push({ round: l.round, name: l.name, winner: w ? ALL_DRIVERS.find(d => d.code === w.code) : null, best: best ? best.pos : null, mineOut: mine.filter(r => r.out).length });
+  }
   const me = setup.team, mineStats = { pts: 0, wins: 0, podiums: 0, dnf: 0, bestPos: 99, points: 0 };
-  seasonLog.forEach(l => { const team = TEAMS.find(t => t.id === l.team); if (!team) return; l.results.filter(r => team.drivers.some(d => d.code === r.code)).forEach(r => { mineStats.pts += r.pts; if (r.pos === 1) mineStats.wins++; if (r.pos && r.pos <= 3) mineStats.podiums++; if (r.out) mineStats.dnf++; if (r.pos && r.pos < mineStats.bestPos) mineStats.bestPos = r.pos; if (r.pts > 0) mineStats.points++; }); });
-  const myTeamRank = tm.findIndex(x => x.t === me) + 1, passes = seasonLog.reduce((s, l) => s + (l.passes || 0), 0), lockups = seasonLog.reduce((s, l) => s + (l.lockups || 0), 0), scs = seasonLog.reduce((s, l) => s + (l.scs || 0), 0);
+  logs.forEach(l => { const team = TEAMS.find(t => t.id === l.team); if (!team) return; l.results.filter(r => team.drivers.some(d => d.code === r.code)).forEach(r => { mineStats.pts += r.pts; if (r.pos === 1) mineStats.wins++; if (r.pos && r.pos <= 3) mineStats.podiums++; if (r.out) mineStats.dnf++; if (r.pos && r.pos < mineStats.bestPos) mineStats.bestPos = r.pos; if (r.pts > 0) mineStats.points++; }); });
+  const myTeamRank = tm.findIndex(x => x.t === me) + 1, passes = logs.reduce((s, l) => s + (l.passes || 0), 0), lockups = logs.reduce((s, l) => s + (l.lockups || 0), 0), scs = logs.reduce((s, l) => s + (l.scs || 0), 0);
   return { drv, tm, wins, podiums, races, me, mineStats, myTeamRank, passes, lockups, scs };
 }
 const T_TITLE = 4.5, T_RECAP = 20, T_CON = 14, T_DRV = 22, T_ME = 12;
 function startFinale() {
   showScreen('finale'); $('#finaleEnd').classList.add('hidden'); $('#finaleMsg').textContent = '';
-  FIN = { data: finaleData(), t: 0, last: performance.now(), parts: [], active: true, ended: false, fw: [] };
+  let data; try { data = finaleData(); } catch (e) { console.warn('finaleData failed', e); data = null; }
+  if (!data) { $('#finaleEnd').classList.remove('hidden'); $('#finaleMsg').textContent = '結果発表のデータを読み込めませんでした。下のボタンから先へ進めます'; FIN = null; return; }
+  FIN = { data, t: 0, last: performance.now(), parts: [], active: true, ended: false, fw: [] };
   const cv = $('#finaleCanvas'), dpr = Math.min(2, window.devicePixelRatio || 1);
   cv.width = Math.floor(cv.clientWidth * dpr); cv.height = Math.floor(cv.clientHeight * dpr); FIN.dpr = dpr;
   finaleSound('start');
   requestAnimationFrame(finaleFrame);
 }
 function finaleStop() { if (FIN) FIN.active = false; }
-function finaleEnd() { FIN.t = T_TITLE + T_RECAP + T_CON + T_DRV + T_ME + 0.1; }
+function finaleEnd() { if (FIN) FIN.t = T_TITLE + T_RECAP + T_CON + T_DRV + T_ME + 0.1; else $('#finaleEnd').classList.remove('hidden'); }
 function finaleSound(kind) {
   if (finMuted) return;
   try {
@@ -1524,6 +1533,7 @@ function finaleFrame(now) {
       x.globalAlpha = Math.max(0, Math.min(1, al)); rr(x, pad, y - row * 0.42, W - pad * 2, row * 0.84, fs(8)); x.fillStyle = 'rgba(255,255,255,.07)'; x.fill();
       x.fillStyle = '#ffd75a'; x.font = `900 ${fs(13)}px system-ui,sans-serif`; x.textAlign = 'left'; x.fillText('R' + r.round, pad + fs(10), y);
       x.fillStyle = '#fff'; x.font = `700 ${fs(14)}px "Hiragino Sans","Noto Sans JP",sans-serif`; x.fillText(r.name.replace('グランプリ', ''), pad + fs(46), y - fs(7));
+      if (!r.winner) { x.fillStyle = '#9a947f'; x.font = `600 ${fs(12)}px system-ui,sans-serif`; x.fillText('記録なし', pad + fs(56), y + fs(12)); }
       if (r.winner) { x.fillStyle = r.winner.team.color; x.fillRect(pad + fs(46), y + fs(5), fs(4), fs(14)); x.fillStyle = '#e8e2cc'; x.font = `600 ${fs(12)}px system-ui,sans-serif`; x.fillText('優勝 ' + r.winner.name, pad + fs(56), y + fs(12)); }
       x.textAlign = 'right'; x.fillStyle = r.best && r.best <= 3 ? '#ffd75a' : '#bdb7a0'; x.font = `800 ${fs(14)}px system-ui,sans-serif`; x.fillText(r.best ? '自 P' + r.best : '自 DNF', W - pad - fs(10), y); x.textAlign = 'center'; x.globalAlpha = 1; });
     x.restore();
